@@ -1,0 +1,10 @@
+[gd_resource type="SpineSkeletonDataResource" format=3 uid="uid://cjue1data0001"]
+
+[ext_resource type="SpineAtlasResource" uid="uid://fmu3b4fowexg" path="res://角色/zhujue/zhujue/zhujue1.atlas" id="1_atlas"]
+[ext_resource type="SpineSkeletonFileResource" uid="uid://jlassvdydv3w" path="res://角色/zhujue/zhujue/zhujue1.skel" id="2_skel"]
+
+[resource]
+resource_name = "zhujue1_data"
+atlas_res = ExtResource("1_atlas")
+skeleton_file_res = ExtResource("2_skel")
+default_mix = 0.2

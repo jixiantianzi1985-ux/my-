@@ -1,0 +1,14 @@
+[remap]
+
+importer="spine.skel"
+type="SpineSkeletonFileResource"
+uid="uid://d1psala04a1fd"
+path="res://.godot/imported/npc_1.skel-1cbd0f0a5c46853ea5f0e040b8823440.spskel"
+
+[deps]
+
+source_file="res://角色/npc/npc_1/npc_1.skel"
+dest_files=["res://.godot/imported/npc_1.skel-1cbd0f0a5c46853ea5f0e040b8823440.spskel"]
+
+[params]
+

@@ -1,0 +1,14 @@
+[remap]
+
+importer="spine.skel"
+type="SpineSkeletonFileResource"
+uid="uid://jlassvdydv3w"
+path="res://.godot/imported/zhujue1.skel-0ec33f76de9ea8cc105b0212b9a7502e.spskel"
+
+[deps]
+
+source_file="res://角色/zhujue/zhujue/zhujue1.skel"
+dest_files=["res://.godot/imported/zhujue1.skel-0ec33f76de9ea8cc105b0212b9a7502e.spskel"]
+
+[params]
+

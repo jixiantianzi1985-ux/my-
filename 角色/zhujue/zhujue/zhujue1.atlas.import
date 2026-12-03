@@ -1,0 +1,16 @@
+[remap]
+
+importer="spine.atlas"
+type="SpineAtlasResource"
+uid="uid://fmu3b4fowexg"
+path="res://.godot/imported/zhujue1.atlas-5b8618df4c78d1cccf850635ceedc101.spatlas"
+
+[deps]
+
+source_file="res://角色/zhujue/zhujue/zhujue1.atlas"
+dest_files=["res://.godot/imported/zhujue1.atlas-5b8618df4c78d1cccf850635ceedc101.spatlas"]
+
+[params]
+
+normal_map_prefix="n"
+specular_map_prefix="s"

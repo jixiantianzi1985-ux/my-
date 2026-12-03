@@ -1,0 +1,16 @@
+[remap]
+
+importer="spine.atlas"
+type="SpineAtlasResource"
+uid="uid://cc8cfg2su5h3j"
+path="res://.godot/imported/npc_1.atlas-1ce2a139d384da9f92de2dd19320c553.spatlas"
+
+[deps]
+
+source_file="res://角色/npc/npc_1/npc_1.atlas"
+dest_files=["res://.godot/imported/npc_1.atlas-1ce2a139d384da9f92de2dd19320c553.spatlas"]
+
+[params]
+
+normal_map_prefix="n"
+specular_map_prefix="s"
