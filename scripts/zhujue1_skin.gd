@@ -21,16 +21,20 @@ const AIM_BONE := "miaozhun"
 ## id     = 武器代号（打印日志用）
 ## skin   = 皮肤名（必须和 Spine 编辑器里的皮肤名完全一致，含路径前缀，区分大小写）
 ## anim   = 动画分组（切换后优先播放 分组/idle；后续动作状态机也按这个分组）
+## attack = 上半身持枪/攻击动画（1 号轨道循环）
+## fire   = 开火动画名（空字符串=该武器没有开火动画；开火规则见 player.gd 的 _fire()）
+## auto   = true 时长按左键连发（上一发播完自动补下一发），false 时单击单发（用户定：只有冲锋枪连发）
 ## 对应关系：jinzhan近战 / jiqiang冲锋枪 / juji狙击 / laifu来福（这三把用 changqiang 长枪动作）
 ##           shouqiang手枪（duanqiang 短枪动作）/ touzhi投掷 / yugan鱼竿（diaoyu 钓鱼动作）
+## changqiang 组实测有 attack / attack2 / fire1 / fire2（2026-12-05 实测）
 const WEAPONS: Array[Dictionary] = [
-	{"id": "jinzhan",   "skin": "wuqi/jinzhan/futou01",     "anim": "jinzhan"},
-	{"id": "jiqiang",   "skin": "wuqi/jiqiang/jiqiang01",   "anim": "changqiang"},
-	{"id": "juji",      "skin": "wuqi/juji/juji01",         "anim": "changqiang"},
-	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang"},
-	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang"},
-	{"id": "touzhi",    "skin": "wuqi/touzhi/touzhi01",     "anim": "touzhi"},
-	{"id": "yugan",     "skin": "wuqi/yugan/yugan01",       "anim": "diaoyu"},
+	{"id": "jinzhan",   "skin": "wuqi/jinzhan/futou01",     "anim": "jinzhan",    "attack": "jinzhan/attack",    "fire": "",                "auto": false},
+	{"id": "jiqiang",   "skin": "wuqi/jiqiang/jiqiang01",   "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire1", "auto": true},
+	{"id": "juji",      "skin": "wuqi/juji/juji01",         "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false},
+	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false},
+	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang", "attack": "duanqiang/attack",  "fire": "duanqiang/fire",  "auto": false},
+	{"id": "touzhi",    "skin": "wuqi/touzhi/touzhi01",     "anim": "touzhi",     "attack": "touzhi/attack",     "fire": "touzhi/fire",      "auto": false},
+	{"id": "yugan",     "skin": "wuqi/yugan/yugan01",       "anim": "diaoyu",     "attack": "diaoyu/attack",     "fire": "",                "auto": false},
 ]
 
 ## 开局默认武器（0~6，对应上面清单的顺序；默认 4=手枪，点 SpineSprite 节点在右侧可改）
@@ -66,14 +70,35 @@ func switch_weapon_to(index: int) -> void:
 	current_weapon = clampi(index, 0, WEAPONS.size() - 1)
 	var w = WEAPONS[current_weapon]
 	_apply_skins([SUIT_SKIN, w["skin"]])
-	_play_idle(w["anim"])
-	if not Engine.is_editor_hint():
+	if Engine.is_editor_hint():
+		# 编辑器预览：没有状态机驱动，播个 idle 让预览有姿势
+		_play_idle(w["anim"])
+	else:
+		# 运行时：0 号轨道归 player.gd 状态机管（待机=gongyong/idledown 等），
+		# 这里不能播 idle——否则换武器瞬间下半身姿势被 idle 覆盖，
+		# 而 player.gd 的 _base_anim 缓存会让它一直留着，直到做别的动作才恢复
+		# （2026-12-05 用户实测反馈的"切换后姿势不对"）
 		print("当前武器: %s (%d/%d)" % [w["id"], current_weapon + 1, WEAPONS.size()])
 
 
 ## 当前武器对应的动画分组名（状态机据此拼接动画名，如 duanqiang/jumpup）
 func current_anim_group() -> String:
 	return WEAPONS[current_weapon]["anim"]
+
+
+## 当前武器的开火动画名（空字符串=该武器没有开火动画）
+func current_fire_anim() -> String:
+	return WEAPONS[current_weapon]["fire"]
+
+
+## 当前武器是否长按连发（true=冲锋枪类，按住左键重复开火；false=单击单发）
+func current_fire_auto() -> bool:
+	return WEAPONS[current_weapon]["auto"]
+
+
+## 当前武器的上半身持枪/攻击动画名（1 号轨道循环用）
+func current_attack_anim() -> String:
+	return WEAPONS[current_weapon]["attack"]
 
 
 ## 组合皮肤：套装 + 当前武器

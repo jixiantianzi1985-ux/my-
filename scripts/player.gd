@@ -9,7 +9,8 @@
 ## - 背对鼠标方向移动（后退）：gongyong/retrogression + duanqiang/attack，速度 backward_speed
 ## - 跳跃：jumpup（蓄力，蓄力期间保持当前移动速度）→ 播完才真正起跳 → jumping（滞空停最后一帧，
 ##   空中不做任何融合，只有移动物理）→ 落地按滞空时间接 jumpdonwn1(<land_anim_threshold)/jumpdonwn2(>=land_anim_threshold) → 回正常状态
-## - 左键开火：duanqiang/fire 叠加（仅待机/移动，缓动0）
+## - 左键开火：动画名按武器 WEAPONS 映射，叠加在 2 号轨道（仅待机/移动，缓动0）；
+##   冲锋枪（auto=true）长按连发——按住不放，上一发播完自动补下一发；其他武器单击单发
 ## - 右键踢腿：gongyong/kick + duanqiang/attack 融合
 ## - Shift 翻滚：roll，方向=移动方向（非鼠标）；不可打断播完才结束（播完若在空中自动接 jumping）
 ## - CapsLock 奔跑：runfast，单击触发（不用长按），方向=移动方向；松开方向键即停；离地转 jumping；翻滚/跳跃/开火可打断
@@ -56,6 +57,7 @@ var air_time := 0.0            # 滞空时间（决定落地用哪个动画）
 var _runfast_no_dir := 0.0     # 奔跑中方向键全松开的累计时长（超过宽限才退出奔跑）
 var _base_anim := ""           # 0 号轨道当前动画（避免每帧重播）
 var _upper_anim := ""          # 1 号轨道当前动画
+var _fire_playing := false     # 开火动画正在播放中（连发武器用它判断何时补下一发）
 
 
 func _ready() -> void:
@@ -106,8 +108,10 @@ func _physics_process(delta: float) -> void:
 	# 武器切换：滚轮上=上一把，滚轮下=下一把
 	if Input.is_action_just_pressed("switch_weapon_up"):
 		sprite.switch_weapon(-1)
+		_refresh_upper_on_switch()
 	elif Input.is_action_just_pressed("switch_weapon_down"):
 		sprite.switch_weapon(1)
+		_refresh_upper_on_switch()
 
 	var dir := Input.get_axis("move_left", "move_right")
 
@@ -176,7 +180,14 @@ func _state_normal(dir: float) -> void:
 		_enter_jumping()  # 走出平台边缘自然下落
 
 	# 开火：只在待机/移动时融合，其他动作不融合
-	if Input.is_action_just_pressed("fire") and state == State.NORMAL:
+	# 连发武器（冲锋枪）：长按左键，上一发动画播完立刻补下一发（_fire_playing 防每帧重播）
+	# 单发武器（其他）：单击一次打一发
+	var want_fire: bool
+	if sprite.current_fire_auto():
+		want_fire = Input.is_action_pressed("fire") and not _fire_playing
+	else:
+		want_fire = Input.is_action_just_pressed("fire")
+	if want_fire and state == State.NORMAL:
 		_fire()
 
 
@@ -245,8 +256,14 @@ func _state_runfast(dir: float, delta: float) -> void:
 
 func _enter_normal() -> void:
 	state = State.NORMAL
-	_set_upper("attack", true)
+	_set_upper(sprite.current_attack_anim(), true)
 	_log("状态: NORMAL")
+
+
+## 换武器后刷新上半身动画：正常状态下立即换到新武器的攻击动画
+func _refresh_upper_on_switch() -> void:
+	if state == State.NORMAL:
+		_set_upper(sprite.current_attack_anim(), true)
 
 
 func _enter_jumpup() -> void:
@@ -271,7 +288,8 @@ func _enter_jumping(keep_air_time := false) -> void:
 func _enter_land() -> void:
 	state = State.LAND
 	# 滞空时间 <land_anim_threshold 用 jumpdonwn1，否则用 jumpdonwn2
-	_set_base("jumpdonwn1" if air_time < land_anim_threshold else "jumpdonwn2", false)
+	# jumping→落地动画瞬间切换（缓动=0，不做融合），落地更干脆
+	_set_base("jumpdonwn1" if air_time < land_anim_threshold else "jumpdonwn2", false, 0.0)
 	_log("状态: LAND (滞空 %.2fs)" % air_time)
 
 
@@ -302,23 +320,30 @@ func _enter_kick() -> void:
 
 func _fire() -> void:
 	# 开火叠加在 2 号轨道，缓动为 0（瞬间切入），不影响 base/upper
-	var anim = sprite.current_anim_group() + "/fire"
-	if sprite.has_animation(anim):
-		sprite.play_track(anim, false, 2, 0.0)
-		_log("开火!")
+	# 动画名按武器映射（机枪=fire1，来福枪/狙击=fire2，手枪=duanqiang/fire，见 WEAPONS 表）
+	var anim: String = sprite.current_fire_anim()
+	if anim == "":
+		return  # 该武器没有开火动画（近战/鱼竿等）
+	if not sprite.has_animation(anim):
+		_log("开火动画不存在: %s（需要在 Spine 里导出）" % anim)
+		return
+	sprite.play_track(anim, false, 2, 0.0)
+	_fire_playing = true  # 标记开火动画播放中；播完回调里清零（连发武器靠它补下一发）
+	_log("开火! (%s)" % anim)
 
 
 ## ============ 轨道工具 ============
 
-## 0 号轨道（下半身/全身），动画名自动补当前武器组前缀
-func _set_base(anim: String, loop: bool) -> void:
+## 0 号轨道（下半身/全身），动画名自动补当前武器组前缀。
+## mix >= 0 时覆盖融合缓动时长（0=瞬间切换，不融合）
+func _set_base(anim: String, loop: bool, mix: float = -1.0) -> void:
 	if not anim.contains("/"):
 		anim = sprite.current_anim_group() + "/" + anim
 	if _base_anim == anim:
 		return
 	_base_anim = anim
 	if sprite.has_animation(anim):
-		sprite.play_track(anim, loop, 0)
+		sprite.play_track(anim, loop, 0, mix)
 
 
 ## 1 号轨道（上半身持枪瞄准）
@@ -370,8 +395,17 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 					else:
 						_enter_jumping(true)
 	elif track == 2:
-		# 开火叠加层播完就清掉，避免残留最后一帧
-		sprite.clear_track(2, 0.1)
+		# 开火叠加层播完：清零播放标记（连发武器下一帧自动补下一发），并清掉轨道避免残留最后一帧
+		# ⚠️ 只处理真实开火动画：clear_track 会播一个名为 <empty> 的占位动画，
+		# 它的完成事件会再次触发这里——不拦住就变成"清空→完成→再清空"的无限循环（2026-12-05 自动测试实锤）
+		var fire_anim := ""
+		if entry.has_method("get_animation"):
+			var fa = entry.get_animation()
+			if fa != null:
+				fire_anim = fa.get_name()
+		if fire_anim != "<empty>":
+			_fire_playing = false
+			sprite.clear_track(2, 0.1)
 
 
 func _log(msg: String) -> void:
