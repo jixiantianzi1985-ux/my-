@@ -136,7 +136,7 @@ func _physics_process(delta: float) -> void:
 		State.ROLL:
 			sprite.scale.x = -roll_dir
 		State.RUNFAST:
-			sprite.scale.x = -signi(dir) if dir != 0 else -face
+			sprite.scale.x = -int(sign(dir)) if dir != 0 else -face
 		_:
 			sprite.scale.x = -face
 
@@ -253,7 +253,7 @@ func _enter_land() -> void:
 func _enter_roll(dir: float) -> void:
 	state = State.ROLL
 	# 翻滚方向=当前移动方向；站着没动就用朝向
-	roll_dir = signi(dir) if dir != 0 else face
+	roll_dir = int(sign(dir)) if dir != 0 else face
 	_clear_upper()
 	_set_base("roll", false)
 	_log("状态: ROLL (方向 %d)" % roll_dir)

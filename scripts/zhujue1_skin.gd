@@ -47,7 +47,7 @@ func _ready() -> void:
 		return
 	# 骨骼覆盖（瞄准）需要：手动更新模式 → 脚本先驱动骨架更新，再写骨骼姿态
 	# 默认 Process 模式下扩展内部更新会把脚本写的骨骼覆盖冲掉
-	set_update_mode(2)  # 0=Process 1=Physics 2=Manual
+	set_update_mode(SpineConstant.UpdateMode_Manual)
 	switch_weapon_to(default_weapon)
 	_print_diagnostics()
 
@@ -181,7 +181,7 @@ func _process(delta: float) -> void:
 	pose.set_x(bone_local.x)
 	pose.set_y(bone_local.y)
 	# 从本地坐标重算所有骨骼世界变换，IK 约束随之带动手臂指向新目标
-	get_skeleton().update_world_transform(2)
+	get_skeleton().update_world_transform(SpineConstant.Physics_Update)
 
 
 ## 播放待机动画：优先用武器对应分组的 idle
