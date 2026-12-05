@@ -1,13 +1,21 @@
 @tool
 ## zhujue1_skin.gd
-## 挂在 SpineSprite 节点上：负责 zhujue1 的皮肤组合与武器切换。
-## 套装固定为 taozhuang01，武器用滚轮在 7 种之间切换（到两端滚不动，不循环）。
-## @tool 让换肤在编辑器预览里也生效（打开场景即可看到角色），运行时同样适用。
+## 挂在 SpineSprite 节点上：负责 zhujue1 的皮肤组合、武器切换、多轨道动画播放和瞄准骨骼。
+## 轨道分工：0=下半身/全身（待机、跑、跳、翻滚…），1=上半身（持枪瞄准），2=开火叠加层。
+## @tool 让换肤在编辑器预览里也生效，运行时同样适用。
 
 extends SpineSprite
 
+## 轨道编号（Spine 动画状态的多轨道，不同轨道同时播放即"融合"）
+const TRACK_BASE := 0
+const TRACK_UPPER := 1
+const TRACK_FIRE := 2
+
 ## 套装皮肤（固定穿这一件）
 const SUIT_SKIN := "taozhuang/taozhuang01"
+
+## 瞄准骨骼名（在 Spine 里建的，代码让它转向鼠标方向）
+const AIM_BONE := "miaozhun"
 
 ## 武器清单：滚轮切换按这个顺序走。
 ## id     = 武器代号（打印日志用）
@@ -37,6 +45,9 @@ func _ready() -> void:
 		return
 	if get_skeleton() == null:
 		return
+	# 骨骼覆盖（瞄准）需要：手动更新模式 → 脚本先驱动骨架更新，再写骨骼姿态
+	# 默认 Process 模式下扩展内部更新会把脚本写的骨骼覆盖冲掉
+	set_update_mode(2)  # 0=Process 1=Physics 2=Manual
 	switch_weapon_to(default_weapon)
 	_print_diagnostics()
 
@@ -58,6 +69,11 @@ func switch_weapon_to(index: int) -> void:
 	_play_idle(w["anim"])
 	if not Engine.is_editor_hint():
 		print("当前武器: %s (%d/%d)" % [w["id"], current_weapon + 1, WEAPONS.size()])
+
+
+## 当前武器对应的动画分组名（状态机据此拼接动画名，如 duanqiang/jumpup）
+func current_anim_group() -> String:
+	return WEAPONS[current_weapon]["anim"]
 
 
 ## 组合皮肤：套装 + 当前武器
@@ -85,6 +101,89 @@ func _apply_skins(names: Array) -> void:
 	get_skeleton().set_slots_to_setup_pose()
 
 
+## 在指定轨道上播放动画。mix >= 0 时覆盖融合缓动时长（0=瞬间切入）
+func play_track(anim: String, loop: bool, track: int, mix: float = -1.0) -> void:
+	var entry = get_animation_state().set_animation(anim, loop, track)
+	if mix >= 0.0 and entry:
+		entry.set_mix_duration(mix)
+
+
+## 清空指定轨道（空动画 + 淡出）
+func clear_track(track: int, mix: float = 0.2) -> void:
+	get_animation_state().set_empty_animation(track, mix)
+
+
+## 检查动画是否存在（用于不同武器组动作名差异的兜底）
+func has_animation(anim: String) -> bool:
+	for a in get_skeleton().get_data().get_animations():
+		if a.get_name() == anim:
+			return true
+	return false
+
+
+## 瞄准缓动速度（越大越跟手，越小越柔；点 SpineSprite 节点在右侧可改）
+@export var aim_smooth := 8.0
+
+var _aim_enabled := false
+var _aim_target := Vector2.ZERO
+var _aim_pos := Vector2.ZERO
+var _aim_inited := false
+
+## 测试锁定：true 时 _process 完全不碰瞄准骨骼（供诊断脚本做受控实验用）
+var aim_test_lock := false
+
+
+## 开启瞄准：让瞄准骨骼转向某个世界坐标点（缓动平滑跟随）
+func set_aim_target(global_point: Vector2) -> void:
+	_aim_enabled = true
+	_aim_target = global_point
+
+
+## 关闭瞄准：骨骼回到动画自己的姿势
+func disable_aim() -> void:
+	_aim_enabled = false
+
+
+## 关键：miaozhun 是 IK 目标骨骼——要改的是骨骼"本地坐标"（不是世界坐标）。
+## 原因：update_world_transform 会从本地坐标重新算出世界坐标并解算 IK，
+## 只改世界坐标会被这次重算覆盖回去；改本地坐标才能留下来并带动手臂。
+func _process(delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
+	# 手动模式：由脚本驱动骨架（动画推进 + 姿态计算 + 约束解算）
+	update_skeleton(delta)
+	if aim_test_lock or not _aim_enabled:
+		return
+	var bone = get_skeleton().find_bone(AIM_BONE)
+	if bone == null:
+		return
+	var pose = bone.get_pose()
+	if pose == null:
+		return
+	# Godot 全局坐标 → SpineSprite 本地坐标。
+	# 实测（受控实验）：miaozhun 的世界坐标系就是 Godot 本地坐标系（y 轴向下），
+	# 不需要手动翻转 y——翻转会变成"鼠标向上、骨骼向下"。
+	var target_pos = to_local(_aim_target)
+	if not _aim_inited:
+		_aim_pos = target_pos
+		_aim_inited = true
+	else:
+		# 缓动：骨骼位置逐渐逼近鼠标位置（帧率无关）
+		_aim_pos = _aim_pos.lerp(target_pos, minf(1.0, aim_smooth * delta))
+	# 世界坐标 → 骨骼本地坐标。miaozhun 挂在根骨骼下，父骨骼矩阵带 y 翻转，
+	# 用父骨骼的 world_to_local 换算（不能用骨骼自身的，那是相对自身的偏移）
+	var parent_bone = bone.get_parent()
+	var bone_local: Vector2
+	if parent_bone != null:
+		bone_local = parent_bone.world_to_local(_aim_pos)
+	else:
+		bone_local = Vector2(_aim_pos.x, -_aim_pos.y)
+	pose.set_x(bone_local.x)
+	pose.set_y(bone_local.y)
+	# 从本地坐标重算所有骨骼世界变换，IK 约束随之带动手臂指向新目标
+	get_skeleton().update_world_transform(2)
+
+
 ## 播放待机动画：优先用武器对应分组的 idle
 func _play_idle(group: String) -> void:
 	var skeleton_data = get_skeleton().get_data()
@@ -107,3 +206,4 @@ func _print_diagnostics() -> void:
 	print("  骨架原点偏移: (%.0f, %.0f)" % [data.get_x(), data.get_y()])
 	print("  SpineSprite 位置: ", position)
 	print("  可见性: ", visible)
+	print("  瞄准骨骼: ", "找到" if get_skeleton().find_bone(AIM_BONE) else "未找到!")
