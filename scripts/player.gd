@@ -20,8 +20,12 @@ extends CharacterBody2D
 @export var forward_speed := 450.0
 ## 后退速度（背对鼠标方向移动，像素/秒）
 @export var backward_speed := 300.0
+## 空中前进速度（像素/秒）：跳跃滞空时朝鼠标方向的水平速度，直接决定跳跃水平距离（距离≈滞空时间×此值）
+@export var air_forward_speed := 600.0
+## 空中后退速度（像素/秒）：滞空时背对鼠标方向的水平速度
+@export var air_backward_speed := 400.0
 ## 跳跃力度（越大跳得越高）
-@export var jump_velocity := 1000.0
+@export var jump_velocity := 1100.0
 ## 重力倍率（>1 下落更快更干脆，<1 更飘）
 @export var gravity_scale := 2.0
 ## 下落加重倍率（只在下落阶段额外生效，1=不加重；>1 落得更快，跳跃上升段不受影响）
@@ -29,7 +33,7 @@ extends CharacterBody2D
 ## 落地动画判定时间（秒）：滞空时间小于它用 jumpdonwn1，大于等于用 jumpdonwn2
 @export var land_anim_threshold := 1.0
 ## 翻滚速度（像素/秒）
-@export var roll_speed := 700.0
+@export var roll_speed := 900.0
 ## 快速奔跑速度（像素/秒）
 @export var fast_speed := 700.0
 ## 奔跑换方向宽限（秒）：方向键全松开的时长超过它才退出奔跑；换方向那几帧的空档不会打断奔跑
@@ -188,10 +192,10 @@ func _normal_move(dir: float) -> float:
 
 func _state_jumping(dir: float, delta: float) -> void:
 	air_time += delta
-	# 空中保持移动，但动画只有 jumping，不做任何融合（跑步/攻击都不叠加）
+	# 空中保持移动，用空中速度（可调跳跃距离）；动画只有 jumping，不做任何融合
 	if dir != 0:
 		var forward = (dir * face) > 0
-		velocity.x = dir * (forward_speed if forward else backward_speed)
+		velocity.x = dir * (air_forward_speed if forward else air_backward_speed)
 	else:
 		velocity.x = 0.0
 	# 起跳瞬间地板检测有延迟，加 0.15 秒宽限，防止刚离地就误判落地

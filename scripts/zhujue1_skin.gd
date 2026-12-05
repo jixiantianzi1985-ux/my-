@@ -124,6 +124,10 @@ func has_animation(anim: String) -> bool:
 ## 瞄准缓动速度（越大越跟手，越小越柔；点 SpineSprite 节点在右侧可改）
 @export var aim_smooth := 8.0
 
+## 瞄准水平禁区（像素）：鼠标与人物的水平距离小于它时，瞄准骨骼停在禁区边缘不再跟进，
+## 防止鼠标贴近人物正上方时手臂 IK 翻转穿帮；垂直方向正常跟随。点 SpineSprite 节点可改
+@export var aim_dead_zone := 30.0
+
 var _aim_enabled := false
 var _aim_target := Vector2.ZERO
 var _aim_pos := Vector2.ZERO
@@ -142,6 +146,7 @@ func set_aim_target(global_point: Vector2) -> void:
 ## 关闭瞄准：骨骼回到动画自己的姿势
 func disable_aim() -> void:
 	_aim_enabled = false
+	_aim_inited = false  # 重新启用时直接吸附目标，避免从旧镜像坐标系的残留值缓动过来（换边卡顿的根源）
 
 
 ## 关键：miaozhun 是 IK 目标骨骼——要改的是骨骼"本地坐标"（不是世界坐标）。
@@ -164,11 +169,18 @@ func _process(delta: float) -> void:
 	# 实测（受控实验）：miaozhun 的世界坐标系就是 Godot 本地坐标系（y 轴向下），
 	# 不需要手动翻转 y——翻转会变成"鼠标向上、骨骼向下"。
 	var target_pos = to_local(_aim_target)
-	if not _aim_inited:
+	# 水平禁区：骨骼水平位置不进入 ±aim_dead_zone 范围；在禁区内一律放到身前侧。
+	# 本地 -x 恒为身前（面向左无镜像：身前=世界左=本地 -30；面向右镜像：身前=世界右=本地 -30）。
+	# 旧逻辑按鼠标侧钳制：鼠标落在身后侧（贴近中心线）时骨骼被钳到背后，判定为"人物身后"
+	if absf(target_pos.x) < aim_dead_zone:
+		target_pos.x = -aim_dead_zone
+	# 换边立即吸附：目标与骨骼当前位置异侧（含镜像坐标系翻转瞬间的旧值）时直接到位。
+	# 否则旧缓动值会落在错误一侧，要爬约 0.2s 才回来——玩家看到"鼠标在左、骨骼在右"
+	if not _aim_inited or signf(target_pos.x) != signf(_aim_pos.x):
 		_aim_pos = target_pos
 		_aim_inited = true
 	else:
-		# 缓动：骨骼位置逐渐逼近鼠标位置（帧率无关）
+		# 同侧移动保持缓动：骨骼位置逐渐逼近鼠标位置（帧率无关）
 		_aim_pos = _aim_pos.lerp(target_pos, minf(1.0, aim_smooth * delta))
 	# 世界坐标 → 骨骼本地坐标。miaozhun 挂在根骨骼下，父骨骼矩阵带 y 翻转，
 	# 用父骨骼的 world_to_local 换算（不能用骨骼自身的，那是相对自身的偏移）

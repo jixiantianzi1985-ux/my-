@@ -24,3 +24,4 @@ preview_frame = false
 preview_time = 0.0
 script = ExtResource("2_skin")
 aim_smooth = 20.0
+aim_dead_zone = 140.0
