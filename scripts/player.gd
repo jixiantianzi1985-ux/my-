@@ -7,29 +7,35 @@
 ## - 待机：gongyong/idledown + duanqiang/attack 融合
 ## - 朝鼠标方向移动（前进）：gongyong/rundown + duanqiang/attack，速度 forward_speed
 ## - 背对鼠标方向移动（后退）：gongyong/retrogression + duanqiang/attack，速度 backward_speed
-## - 跳跃：duanqiang/jumpup（蓄力）→ 播完才真正起跳 → duanqiang/jumping（滞空停最后一帧，
-##   空中不做任何融合，只有移动物理）→ 落地按滞空时间接 jumpdonwn1(<1s)/jumpdonwn2(>=1s) → 回正常状态
+## - 跳跃：jumpup（蓄力，蓄力期间保持当前移动速度）→ 播完才真正起跳 → jumping（滞空停最后一帧，
+##   空中不做任何融合，只有移动物理）→ 落地按滞空时间接 jumpdonwn1(<land_anim_threshold)/jumpdonwn2(>=land_anim_threshold) → 回正常状态
 ## - 左键开火：duanqiang/fire 叠加（仅待机/移动，缓动0）
 ## - 右键踢腿：gongyong/kick + duanqiang/attack 融合
-## - Shift 翻滚：duanqiang/roll，方向=移动方向（非鼠标）；离地则转 jumping 逻辑
-## - CapsLock 奔跑：duanqiang/runfast，方向=移动方向；离地转 jumping；翻滚/跳跃/开火可打断
+## - Shift 翻滚：roll，方向=移动方向（非鼠标）；不可打断播完才结束（播完若在空中自动接 jumping）
+## - CapsLock 奔跑：runfast，单击触发（不用长按），方向=移动方向；松开方向键即停；离地转 jumping；翻滚/跳跃/开火可打断
 
 extends CharacterBody2D
 
 ## 前进速度（朝鼠标方向移动，像素/秒）
-@export var forward_speed := 400.0
+@export var forward_speed := 450.0
 ## 后退速度（背对鼠标方向移动，像素/秒）
-@export var backward_speed := 250.0
+@export var backward_speed := 300.0
 ## 跳跃力度（越大跳得越高）
-@export var jump_velocity := 800.0
+@export var jump_velocity := 1000.0
 ## 重力倍率（>1 下落更快更干脆，<1 更飘）
-@export var gravity_scale := 1.6
+@export var gravity_scale := 2.0
 ## 下落加重倍率（只在下落阶段额外生效，1=不加重；>1 落得更快，跳跃上升段不受影响）
-@export var fall_multiplier := 1.8
+@export var fall_multiplier := 2.8
+## 落地动画判定时间（秒）：滞空时间小于它用 jumpdonwn1，大于等于用 jumpdonwn2
+@export var land_anim_threshold := 1.0
 ## 翻滚速度（像素/秒）
-@export var roll_speed := 600.0
+@export var roll_speed := 700.0
 ## 快速奔跑速度（像素/秒）
-@export var fast_speed := 600.0
+@export var fast_speed := 700.0
+## 奔跑换方向宽限（秒）：方向键全松开的时长超过它才退出奔跑；换方向那几帧的空档不会打断奔跑
+@export var runfast_dir_grace := 0.15
+## 贴地吸附距离（像素）：默认只有 1px，高速移动滚过瓦片凹凸会被颠飞打断动作；调大后小凹凸贴着走，真悬崖照样掉
+@export var floor_snap := 16.0
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := true
 
@@ -43,11 +49,13 @@ var state: State = State.NORMAL
 var face := 1                  # 朝向：1=右 -1=左（正常状态下跟鼠标）
 var roll_dir := 1              # 翻滚方向（进入翻滚时锁定）
 var air_time := 0.0            # 滞空时间（决定落地用哪个动画）
+var _runfast_no_dir := 0.0     # 奔跑中方向键全松开的累计时长（超过宽限才退出奔跑）
 var _base_anim := ""           # 0 号轨道当前动画（避免每帧重播）
 var _upper_anim := ""          # 1 号轨道当前动画
 
 
 func _ready() -> void:
+	floor_snap_length = floor_snap  # 贴地吸附：防高速滚过瓦片凹凸被颠飞（默认仅 1px）
 	_register_input_actions()
 	sprite.animation_completed.connect(_on_anim_completed)
 
@@ -115,7 +123,7 @@ func _physics_process(delta: float) -> void:
 		State.NORMAL:
 			_state_normal(dir)
 		State.JUMP_UP:
-			velocity.x = 0.0  # 起跳蓄力时站住
+			pass  # 起跳蓄力期间保持当前移动速度（惯性），不做任何干预
 		State.JUMPING:
 			_state_jumping(dir, delta)
 		State.LAND:
@@ -123,7 +131,7 @@ func _physics_process(delta: float) -> void:
 		State.ROLL:
 			_state_roll()
 		State.RUNFAST:
-			_state_runfast(dir)
+			_state_runfast(dir, delta)
 		State.KICK:
 			velocity.x = 0.0
 			if not is_on_floor():
@@ -156,7 +164,7 @@ func _state_normal(dir: float) -> void:
 		_enter_jumpup()
 	elif Input.is_action_just_pressed("roll") and is_on_floor():
 		_enter_roll(dir)
-	elif Input.is_action_pressed("runfast") and dir != 0 and is_on_floor():
+	elif Input.is_action_just_pressed("runfast") and dir != 0 and is_on_floor():
 		_enter_runfast()
 	elif Input.is_action_just_pressed("kick") and is_on_floor():
 		_enter_kick()
@@ -193,11 +201,12 @@ func _state_jumping(dir: float, delta: float) -> void:
 
 func _state_roll() -> void:
 	velocity.x = roll_dir * roll_speed
-	if not is_on_floor():
-		_enter_jumping()
+	# 翻滚不可打断，播完才结束。实测：高速滚过瓦片凹凸会真实离地 0.2s+（被颠飞），
+	# 离地检测无法区分"颠簸"和"悬崖"（2026-12-05 自动测试 30 次验证），
+	# 所以翻滚期间不做离地切换；播完时若在空中由完成信号转 jumping
 
 
-func _state_runfast(dir: float) -> void:
+func _state_runfast(dir: float, delta: float) -> void:
 	velocity.x = dir * fast_speed if dir != 0 else 0.0
 
 	# 跳跃 / 翻滚 / 开火 都能打断奔跑
@@ -211,10 +220,15 @@ func _state_runfast(dir: float) -> void:
 		_enter_normal()
 		_fire()
 		return
-	# 松开 CapsLock 或停止移动，回到正常状态
-	if dir == 0 or not Input.is_action_pressed("runfast"):
-		_enter_normal()
-		return
+	# 换方向时 A/D 切换间隙会有几帧 dir==0，加宽限不打断奔跑；
+	# 只有方向键全松开超过宽限（真的停下来了）才回正常状态
+	if dir == 0:
+		_runfast_no_dir += delta
+		if _runfast_no_dir >= runfast_dir_grace:
+			_enter_normal()
+			return
+	else:
+		_runfast_no_dir = 0.0
 	if not is_on_floor():
 		_enter_jumping()
 
@@ -245,8 +259,8 @@ func _enter_jumping() -> void:
 
 func _enter_land() -> void:
 	state = State.LAND
-	# 滞空时间 <1s 用 jumpdonwn1，>=1s 用 jumpdonwn2
-	_set_base("jumpdonwn1" if air_time < 1.0 else "jumpdonwn2", false)
+	# 滞空时间 <land_anim_threshold 用 jumpdonwn1，否则用 jumpdonwn2
+	_set_base("jumpdonwn1" if air_time < land_anim_threshold else "jumpdonwn2", false)
 	_log("状态: LAND (滞空 %.2fs)" % air_time)
 
 
@@ -261,6 +275,7 @@ func _enter_roll(dir: float) -> void:
 
 func _enter_runfast() -> void:
 	state = State.RUNFAST
+	_runfast_no_dir = 0.0  # 换方向宽限从 0 重新计
 	_clear_upper()
 	_set_base("runfast", true)
 	_log("状态: RUNFAST")
@@ -311,16 +326,36 @@ func _clear_upper() -> void:
 
 
 ## 动画播完回调：驱动状态机流转
+## ⚠️ spine-godot 的 animation_completed 对【循环动画】每次循环、以及【被替换淡出】的上一个动画都会发事件。
+## 所以必须核对完成的是哪个动画，只认当前状态对应的那个——否则前一个动画（如 retrogression）
+## 淡出时的完成事件会被误当成"翻滚播完"，把动作提前打断（2026-12-05 自动测试实锤的坑）
 func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 	var track: int = entry.get_track_index()
 	if track == 0:
+		var anim := ""
+		if entry.has_method("get_animation"):
+			var a = entry.get_animation()
+			if a != null:
+				anim = a.get_name()
 		match state:
 			State.JUMP_UP:
 				# 蓄力动画播完，这一刻才真正起跳
-				velocity.y = -jump_velocity
-				_enter_jumping()
-			State.LAND, State.KICK, State.ROLL:
-				_enter_normal()
+				if anim.ends_with("/jumpup"):
+					velocity.y = -jump_velocity
+					_enter_jumping()
+			State.LAND:
+				if anim.ends_with("/jumpdonwn1") or anim.ends_with("/jumpdonwn2"):
+					_enter_normal()
+			State.KICK:
+				if anim == "gongyong/kick":
+					_enter_normal()
+			State.ROLL:
+				# 只认 roll 自己的完成事件：在地上回正常状态；被颠飞在空中则接 jumping
+				if anim.ends_with("/roll"):
+					if is_on_floor():
+						_enter_normal()
+					else:
+						_enter_jumping()
 	elif track == 2:
 		# 开火叠加层播完就清掉，避免残留最后一帧
 		sprite.clear_track(2, 0.1)
