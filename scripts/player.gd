@@ -129,7 +129,7 @@ func _physics_process(delta: float) -> void:
 		State.LAND:
 			velocity.x = 0.0  # 落地缓冲时站住
 		State.ROLL:
-			_state_roll()
+			_state_roll(delta)
 		State.RUNFAST:
 			_state_runfast(dir, delta)
 		State.KICK:
@@ -199,11 +199,15 @@ func _state_jumping(dir: float, delta: float) -> void:
 		_enter_land()
 
 
-func _state_roll() -> void:
+func _state_roll(delta: float) -> void:
 	velocity.x = roll_dir * roll_speed
 	# 翻滚不可打断，播完才结束。实测：高速滚过瓦片凹凸会真实离地 0.2s+（被颠飞），
 	# 离地检测无法区分"颠簸"和"悬崖"（2026-12-05 自动测试 30 次验证），
-	# 所以翻滚期间不做离地切换；播完时若在空中由完成信号转 jumping
+	# 所以翻滚期间不做离地切换；播完时若在空中由完成信号转 jumping。
+	# 翻滚期间在空中的时间也累计滞空时间——播完转 jumping 后，
+	# 落地动画按总滞空时间选择（含翻滚期间的空中时间）
+	if not is_on_floor():
+		air_time += delta
 
 
 func _state_runfast(dir: float, delta: float) -> void:
@@ -249,9 +253,12 @@ func _enter_jumpup() -> void:
 	_log("状态: JUMP_UP")
 
 
-func _enter_jumping() -> void:
+## 进入滞空：默认从这一刻重新计滞空时间；
+## keep_air_time=true 时保留已累计的滞空时间（翻滚跌落用——翻滚期间在空中的时间也算）
+func _enter_jumping(keep_air_time := false) -> void:
 	state = State.JUMPING
-	air_time = 0.0  # 滞空计时从真正离地这一刻开始
+	if not keep_air_time:
+		air_time = 0.0  # 滞空计时从真正离地这一刻开始
 	_clear_upper()
 	_set_base("jumping", false)  # 播一次后停在最后一帧
 	_log("状态: JUMPING")
@@ -266,6 +273,7 @@ func _enter_land() -> void:
 
 func _enter_roll(dir: float) -> void:
 	state = State.ROLL
+	air_time = 0.0  # 清零旧值：翻滚期间的空中时间从这里开始重新累计
 	# 翻滚方向=当前移动方向；站着没动就用朝向
 	roll_dir = int(sign(dir)) if dir != 0 else face
 	_clear_upper()
@@ -351,11 +359,12 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 					_enter_normal()
 			State.ROLL:
 				# 只认 roll 自己的完成事件：在地上回正常状态；被颠飞在空中则接 jumping
+				# keep_air_time=true：保留翻滚期间累计的滞空时间，落地动画按总滞空选择
 				if anim.ends_with("/roll"):
 					if is_on_floor():
 						_enter_normal()
 					else:
-						_enter_jumping()
+						_enter_jumping(true)
 	elif track == 2:
 		# 开火叠加层播完就清掉，避免残留最后一帧
 		sprite.clear_track(2, 0.1)
