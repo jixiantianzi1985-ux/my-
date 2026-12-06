@@ -24,6 +24,12 @@ const AIM_BONE := "miaozhun"
 ## attack = 上半身持枪/攻击动画（1 号轨道循环）
 ## fire   = 开火动画名（空字符串=该武器没有开火动画；开火规则见 player.gd 的 _fire()）
 ## auto   = true 时长按左键连发（上一发播完自动补下一发），false 时单击单发（用户定：只有冲锋枪连发）
+## idle   = 待机下半身动画（可选；不写默认 gongyong/idledown）
+## move   = 移动下半身动画（可选；不写默认 gongyong/rundown）
+## move_back = 后退移动动画（可选；不写默认 gongyong/retrogression）
+##           ——投掷武器只覆盖前进（move=gongyong/run），后退仍是 retrogression（用户定 2026-12-06）
+## throw  = true 时按住左键进入拖拽投掷（愤怒的小鸟式：拖得越远飞得越远），松开才播放 fire 并生成弹道
+##           ——投掷动画本身与其他武器共用同一套轨道机制（用户定 2026-12-06）
 ## 对应关系：jinzhan近战 / jiqiang冲锋枪 / juji狙击 / laifu来福（这三把用 changqiang 长枪动作）
 ##           shouqiang手枪（duanqiang 短枪动作）/ touzhi投掷 / yugan鱼竿（diaoyu 钓鱼动作）
 ## changqiang 组实测有 attack / attack2 / fire1 / fire2（2026-12-05 实测）
@@ -33,7 +39,7 @@ const WEAPONS: Array[Dictionary] = [
 	{"id": "juji",      "skin": "wuqi/juji/juji01",         "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false},
 	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false},
 	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang", "attack": "duanqiang/attack",  "fire": "duanqiang/fire",  "auto": false},
-	{"id": "touzhi",    "skin": "wuqi/touzhi/touzhi01",     "anim": "touzhi",     "attack": "touzhi/attack",     "fire": "touzhi/fire",      "auto": false},
+	{"id": "touzhi",    "skin": "wuqi/touzhi/touzhi01",     "anim": "touzhi",     "attack": "touzhi/attack",     "fire": "touzhi/fire",      "auto": false, "idle": "touzhi/idle", "move": "gongyong/run", "throw": true},
 	{"id": "yugan",     "skin": "wuqi/yugan/yugan01",       "anim": "diaoyu",     "attack": "diaoyu/attack",     "fire": "",                "auto": false},
 ]
 
@@ -96,6 +102,25 @@ func current_fire_auto() -> bool:
 	return WEAPONS[current_weapon]["auto"]
 
 
+## 当前武器是否拖拽投掷（true=投掷武器：按住左键拖拽，松开才播放 fire 并生成弹道）
+func current_is_throw() -> bool:
+	return WEAPONS[current_weapon].get("throw", false)
+
+
+## 当前武器的待机下半身动画（0 号轨道；默认 gongyong/idledown）
+func current_idle_anim() -> String:
+	return WEAPONS[current_weapon].get("idle", "gongyong/idledown")
+
+
+## 当前武器的移动下半身动画（0 号轨道；forward=true 前进 false 后退）
+## 默认：前进 gongyong/rundown、后退 gongyong/retrogression；
+## 投掷武器只写了 move=gongyong/run（覆盖前进），move_back 没写→后退仍用 retrogression（用户定 2026-12-06）
+func current_move_anim(forward: bool) -> String:
+	if forward:
+		return WEAPONS[current_weapon].get("move", "gongyong/rundown")
+	return WEAPONS[current_weapon].get("move_back", "gongyong/retrogression")
+
+
 ## 当前武器的上半身持枪/攻击动画名（1 号轨道循环用）
 func current_attack_anim() -> String:
 	return WEAPONS[current_weapon]["attack"]
@@ -124,6 +149,15 @@ func _apply_skins(names: Array) -> void:
 	get_skeleton().set_skin(combined)
 	# 换肤后必须重置一次插槽到初始姿态，皮肤附件才会正确显示
 	get_skeleton().set_slots_to_setup_pose()
+
+
+## 取骨骼当前位置（Godot 全局坐标）；找不到返回 fallback。
+## 骨骼原点 = 自身局部空间的 (0,0)，local_to_world 换算到骨架坐标，再经节点变换转全局（镜像也正确）
+func bone_global_pos(bone_name: String, fallback: Vector2) -> Vector2:
+	var b = get_skeleton().find_bone(bone_name)
+	if b == null:
+		return fallback
+	return to_global(b.local_to_world(Vector2.ZERO))
 
 
 ## 在指定轨道上播放动画。mix >= 0 时覆盖融合缓动时长（0=瞬间切入）

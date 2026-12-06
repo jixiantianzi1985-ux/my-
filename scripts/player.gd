@@ -4,13 +4,17 @@
 ##
 ## 规则（用户定）：
 ## - 朝向跟鼠标：鼠标在人物左=朝左，右=朝右；瞄准骨骼 miaozhun 转向鼠标
-## - 待机：gongyong/idledown + duanqiang/attack 融合
-## - 朝鼠标方向移动（前进）：gongyong/rundown + duanqiang/attack，速度 forward_speed
-## - 背对鼠标方向移动（后退）：gongyong/retrogression + duanqiang/attack，速度 backward_speed
+## - 待机：下半身动画按武器表 idle 字段（默认 gongyong/idledown；投掷=touzhi/idle）+ 武器 attack 融合
+## - 朝鼠标方向移动（前进）：下半身按武器表 move 字段（默认 gongyong/rundown；投掷=gongyong/run）+ 武器 attack，速度 forward_speed
+## - 背对鼠标方向移动（后退）：下半身按武器表 move_back 字段（默认 gongyong/retrogression，
+##   投掷武器也只覆盖前进→后退仍是 retrogression）+ 武器 attack，速度 backward_speed
 ## - 跳跃：jumpup（蓄力，蓄力期间保持当前移动速度）→ 播完才真正起跳 → jumping（滞空停最后一帧，
 ##   空中不做任何融合，只有移动物理）→ 落地按滞空时间接 jumpdonwn1(<land_anim_threshold)/jumpdonwn2(>=land_anim_threshold) → 回正常状态
 ## - 左键开火：动画名按武器 WEAPONS 映射，叠加在 2 号轨道（仅待机/移动，缓动0）；
 ##   冲锋枪（auto=true）长按连发——按住不放，上一发播完自动补下一发；其他武器单击单发
+## - 投掷武器（throw=true）：按住左键拖拽，圆心=手部 point1 骨骼实时位置（跟随人物移动；半径 throw_drag_radius，鼠标只能在圆内活动），
+##   miaozhun 骨骼指向拖拽的反方向（=投掷方向），朝向=投掷方向，显示抛物线弹道预览（愤怒的小鸟式）；
+##   松开左键才播放 touzhi/fire（轨道机制和其他武器完全一样）并生成抛物线投掷物——拖得越远初速度越大、飞得越远
 ## - 右键踢腿：gongyong/kick + duanqiang/attack 融合
 ## - Shift 翻滚：roll，方向=移动方向（非鼠标）；不可打断播完才结束（播完若在空中自动接 jumping）
 ## - CapsLock 奔跑：runfast，单击触发（不用长按），方向=移动方向；松开方向键即停；离地转 jumping；翻滚/跳跃/开火可打断
@@ -41,6 +45,18 @@ extends CharacterBody2D
 @export var runfast_dir_grace := 0.15
 ## 贴地吸附距离（像素）：默认只有 1px，高速移动滚过瓦片凹凸会被颠飞打断动作；调大后小凹凸贴着走，真悬崖照样掉
 @export var floor_snap := 16.0
+## 投掷拖拽半径（像素）：按下左键后以此为圆心，鼠标只能拖这么远（拉满=最大力道）
+@export var throw_drag_radius := 200.0
+## 投掷最大初速度（像素/秒）：拖满半径时的出手速度，直接决定最远投掷距离
+@export var throw_max_speed := 1400.0
+## 投掷最小力道比例（0~1）：几乎没拖也按这个比例抛出，避免原地掉脚下
+@export var throw_min_power := 0.25
+## 投掷后朝向锁定秒数：出手后保持投掷朝向这么久再恢复跟随鼠标，
+## 防止松手瞬间跟随鼠标翻转——看着像向后扔（用户反馈 2026-12-06）
+@export var throw_face_hold := 0.5
+## 投掷瞄准水平禁区（像素）：拖拽时瞄准骨骼的水平位置不进入人物中心 ±该值范围，
+## 越界钳到投掷方向一侧的边缘——和瞄准的 aim_dead_zone 同理，防止 IK 穿帮（用户要求 2026-12-06）
+@export var throw_aim_dead_zone := 140.0
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := true
 
@@ -48,16 +64,23 @@ enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK }
 
 @onready var sprite = $SpineSprite
 
+## 投掷物场景（占位弹道，战斗闭环时扩展伤害）
+const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
+
 var gravity: float = ProjectSettings.get_setting("physics/2d/default_gravity")
 
 var state: State = State.NORMAL
-var face := 1                  # 朝向：1=右 -1=左（正常状态下跟鼠标）
+var face := 1                  # 朝向：1=右 -1=左（正常状态下跟鼠标；拖拽投掷时=投掷方向）
 var roll_dir := 1              # 翻滚方向（进入翻滚时锁定）
 var air_time := 0.0            # 滞空时间（决定落地用哪个动画）
 var _runfast_no_dir := 0.0     # 奔跑中方向键全松开的累计时长（超过宽限才退出奔跑）
 var _base_anim := ""           # 0 号轨道当前动画（避免每帧重播）
 var _upper_anim := ""          # 1 号轨道当前动画
 var _fire_playing := false     # 开火动画正在播放中（连发武器用它判断何时补下一发）
+var _dragging := false         # 投掷拖拽中（按住左键）
+var _throw_line: Line2D = null    # 弹道预览虚线（拖拽中显示）
+var _throw_face := 1              # 出手瞬间锁定的朝向（投掷后保持一段时间）
+var _throw_face_hold_left := 0.0  # 投掷后朝向锁定的剩余时间
 
 
 func _ready() -> void:
@@ -109,17 +132,45 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("switch_weapon_up"):
 		sprite.switch_weapon(-1)
 		_refresh_upper_on_switch()
+		_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
 	elif Input.is_action_just_pressed("switch_weapon_down"):
 		sprite.switch_weapon(1)
 		_refresh_upper_on_switch()
+		_cancel_drag()
+
+	# 投掷拖拽（仅投掷武器）：按住左键开始拖拽，圆心=手部 point1 骨骼实时位置（跟随人物移动）；
+	# 松开左键才投掷。跳跃/翻滚/奔跑等离开正常状态时取消拖拽
+	if Input.is_action_just_pressed("fire") and sprite.current_is_throw() and state == State.NORMAL:
+		_dragging = true
+	if _dragging and state != State.NORMAL:
+		_cancel_drag()
+	if _dragging and Input.is_action_just_released("fire"):
+		_throw_release()
 
 	var dir := Input.get_axis("move_left", "move_right")
 
-	# 朝向跟鼠标（翻滚/奔跑期间除外，那两种状态用移动方向）
+	# 投掷后朝向锁定计时：倒计时结束后恢复跟随鼠标
+	if _throw_face_hold_left > 0.0:
+		_throw_face_hold_left -= delta
+
+	# 朝向跟鼠标（翻滚/奔跑期间除外，那两种状态用移动方向）；
+	# 拖拽投掷期间朝向=投掷方向（拖拽的反方向）——⚠️ 用【人物中心-鼠标】判定而不是投掷向量：
+	# 投掷向量起点是手部 point1，它随动画摆动会在人物中线附近反复穿越，朝向每帧翻转
+	# （用户反馈"不停的左右翻转"2026-12-06，且明确不要绝对值阈值方案）；
+	# 人物中心和鼠标都是稳定参考系，不会自己抖动，翻转一次到位
+	# 出手后锁定朝向 throw_face_hold 秒，防止松手瞬间跟随鼠标翻转（看着像向后扔）
 	if state != State.ROLL and state != State.RUNFAST:
-		var mouse_x := get_global_mouse_position().x
-		if absf(mouse_x - global_position.x) > 2.0:
-			face = 1 if mouse_x > global_position.x else -1
+		if _dragging:
+			var anchor_x: float = global_position.x - get_global_mouse_position().x
+			if absf(anchor_x) > 2.0:
+				face = 1 if anchor_x > 0 else -1
+			# 鼠标正好压在中线上：保持当前朝向不变
+		elif _throw_face_hold_left > 0.0:
+			face = _throw_face  # 出手后短暂保持投掷朝向
+		else:
+			var mouse_x := get_global_mouse_position().x
+			if absf(mouse_x - global_position.x) > 2.0:
+				face = 1 if mouse_x > global_position.x else -1
 
 	# 重力：不在地面就持续加速下落；下落阶段再加重，让下落更干脆
 	if not is_on_floor():
@@ -157,8 +208,21 @@ func _physics_process(delta: float) -> void:
 			sprite.scale.x = -face
 
 	# 瞄准骨骼转鼠标（仅上身持枪瞄准激活的状态；缓动在 sprite 脚本里做）
+	# 拖拽投掷期间：骨骼目标=【人物中心+投掷向量】（2026-12-06 用户定）。
+	# 不能从手部 point1 算——手被动画甩到身后时骨骼会跟着落在身后，
+	# 和人物中心算的投掷方向/朝向打架（"朝正面却向后扔"）。
+	# 只有弹道预览线和投掷物出手点跟随 point1（真实手部位置）。
+	# 骨骼水平位置保持在投掷方向一侧、不进入人物中心 ±throw_aim_dead_zone（防 IK 穿帮）
 	if state == State.NORMAL or state == State.KICK:
-		sprite.set_aim_target(get_global_mouse_position())
+		if _dragging:
+			var target: Vector2 = global_position + _drag_vector()
+			var dx: float = target.x - global_position.x
+			if signf(dx) != float(face) or absf(dx) < throw_aim_dead_zone:
+				target.x = global_position.x + face * throw_aim_dead_zone  # 钳到投掷方向一侧边缘
+			sprite.set_aim_target(target)
+			_update_throw_preview()
+		else:
+			sprite.set_aim_target(get_global_mouse_position())
 	else:
 		sprite.disable_aim()
 
@@ -181,10 +245,13 @@ func _state_normal(dir: float) -> void:
 
 	# 开火：只在待机/移动时融合，其他动作不融合
 	# 连发武器（冲锋枪）：长按左键，上一发动画播完立刻补下一发（_fire_playing 防每帧重播）
+	# 投掷武器：走拖拽流程（按住拖拽、松开投掷），不走这里的普通开火
 	# 单发武器（其他）：单击一次打一发
 	var want_fire: bool
 	if sprite.current_fire_auto():
 		want_fire = Input.is_action_pressed("fire") and not _fire_playing
+	elif sprite.current_is_throw():
+		want_fire = false
 	else:
 		want_fire = Input.is_action_just_pressed("fire")
 	if want_fire and state == State.NORMAL:
@@ -192,12 +259,13 @@ func _state_normal(dir: float) -> void:
 
 
 ## 正常状态的移动：返回水平速度，并同步下半身动画
+## 待机/移动动画按武器表读取（投掷武器= touzhi/idle、gongyong/run，其余默认 gongyong 系列）
 func _normal_move(dir: float) -> float:
 	if dir == 0:
-		_set_base("gongyong/idledown", true)
+		_set_base(sprite.current_idle_anim(), true)
 		return 0.0
 	var forward = (dir * face) > 0  # 移动方向与鼠标朝向一致=前进，相反=后退
-	_set_base("gongyong/rundown" if forward else "gongyong/retrogression", true)
+	_set_base(sprite.current_move_anim(forward), true)
 	return dir * (forward_speed if forward else backward_speed)
 
 
@@ -330,6 +398,80 @@ func _fire() -> void:
 	sprite.play_track(anim, false, 2, 0.0)
 	_fire_playing = true  # 标记开火动画播放中；播完回调里清零（连发武器靠它补下一发）
 	_log("开火! (%s)" % anim)
+
+
+## ============ 投掷拖拽（愤怒的小鸟式） ============
+
+## 投掷向量 = 圆心 - 当前鼠标（与拖拽方向相反），长度钳在半径内；
+## 圆心=手部 point1 骨骼实时位置——人物移动时圆心跟手走，不会飘走（2026-12-06 用户反馈修正）
+func _drag_vector() -> Vector2:
+	var d: Vector2 = _throw_origin() - get_global_mouse_position()
+	if d.length() > throw_drag_radius:
+		d = d.normalized() * throw_drag_radius
+	return d
+
+
+## 当前拖拽对应的投掷初速度：方向=拖拽反方向，力度=拖拽距离/半径（拖得越远飞得越远）
+func _throw_velocity() -> Vector2:
+	var v := _drag_vector()
+	var dir: Vector2 = v.normalized() if v.length() >= 1.0 else Vector2(face, 0)
+	var power: float = clampf(v.length() / throw_drag_radius, throw_min_power, 1.0)
+	return dir * throw_max_speed * power
+
+
+## 松开左键：结束拖拽，播放投掷动画（和其他武器共用 _fire 轨道机制），并生成抛物线弹道
+func _throw_release() -> void:
+	_dragging = false
+	_clear_throw_preview()
+	var vel := _throw_velocity()
+	_fire()  # 投掷动画（2 号轨道、缓动0，和其他武器一样）
+	_spawn_projectile(vel)
+	# 锁定出手瞬间的朝向，保持 throw_face_hold 秒再恢复跟随鼠标（防止看着像向后扔）
+	_throw_face = face
+	_throw_face_hold_left = throw_face_hold
+	_log("投掷! 初速度 %.0f" % vel.length())
+
+
+## 取消拖拽（换武器/跳跃/翻滚等打断），不投掷
+func _cancel_drag() -> void:
+	_dragging = false
+	_clear_throw_preview()
+
+
+func _clear_throw_preview() -> void:
+	if _throw_line != null:
+		_throw_line.queue_free()
+		_throw_line = null
+
+
+## 拖拽中的弹道预览（愤怒的小鸟同款抛物线虚线）
+func _update_throw_preview() -> void:
+	if _throw_line == null:
+		_throw_line = Line2D.new()
+		_throw_line.width = 3.0
+		_throw_line.default_color = Color(1.0, 1.0, 1.0, 0.7)
+		get_parent().add_child(_throw_line)
+		_throw_line.global_position = Vector2.ZERO
+	var vel := _throw_velocity()
+	var pos: Vector2 = _throw_origin()  # 出手点=手部 point1 骨骼实时位置
+	var dt := 1.0 / 30.0
+	var pts := PackedVector2Array()
+	for i in 24:
+		pts.append(pos)
+		vel.y += gravity * dt  # 和投掷物用同一个重力，预览=真实弹道
+		pos += vel * dt
+	_throw_line.points = pts
+
+
+## 投掷出手点：手部 point1 骨骼的实时全局位置（找不到骨骼时回退到胶囊中心）
+func _throw_origin() -> Vector2:
+	return sprite.bone_global_pos("point1", global_position + Vector2(0, -70))
+
+
+func _spawn_projectile(vel: Vector2) -> void:
+	var p = PROJECTILE_SCENE.instantiate()
+	get_parent().add_child(p)
+	p.setup(_throw_origin(), vel, self)
 
 
 ## ============ 轨道工具 ============

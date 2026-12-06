@@ -10,6 +10,7 @@ height = 140.0
 
 [node name="Player" type="CharacterBody2D" unique_id=1675623757]
 script = ExtResource("3_move")
+throw_face_dead = 300.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=660588529]
 position = Vector2(0, -70)
