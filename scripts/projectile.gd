@@ -1,6 +1,9 @@
-## projectile.gd —— 投掷物（愤怒的小鸟式抛物线，贴图=touzhi01 标枪）。
+## projectile.gd —— 投掷物（抛物线，贴图=touzhi01 标枪）。
 ## 出手后只受重力飞行，枪尖跟随飞行方向旋转（图片枪尖朝左=-x，所以 angle()+PI）；
 ## 销毁逻辑：命中世界消失 + 超时消失。伤害判定等战斗闭环时接入。
+## ⚠️ 贴墙投掷修复（2026-12-06 用户反馈"靠着墙时子弹直接销毁"）：
+## 出生点=手部 point1 骨骼，贴墙时可能伸进墙体→一出生就命中销毁。
+## 所以出生时先关闭碰撞，检测是否卡墙：卡墙就往飞行反方向（朝人物）逐步退出来，再开碰撞。
 extends Area2D
 
 var velocity := Vector2.ZERO
@@ -16,6 +19,31 @@ func setup(pos: Vector2, vel: Vector2, ignore: PhysicsBody2D) -> void:
 
 func _ready() -> void:
 	body_entered.connect(_on_body_entered)
+	monitoring = false  # 先关碰撞，位置修正完再开（防出生卡墙瞬间销毁）
+	call_deferred("_fix_spawn")  # deferred=物理帧结束后执行，此时物理空间未锁定才能查询
+
+## 出生位置修正：如果和墙体重叠（贴墙投掷时手部骨骼伸进墙里），
+## 朝投掷者（人物）方向每次退 4 像素，直到不再重叠（最多退 48 像素）。
+## ⚠️ 回退方向必须朝投掷者，不能朝飞行反方向——向斜上方扔时反方向指向地下，越退越深（实测翻车）
+func _fix_spawn() -> void:
+	var space := get_world_2d().direct_space_state
+	var shape: Shape2D = $CollisionShape2D.shape
+	var back := Vector2.ZERO
+	if _ignore != null:
+		var to_thrower: Vector2 = _ignore.global_position - global_position
+		if to_thrower.length() > 1.0:
+			back = to_thrower.normalized()  # 朝人物退=退出身前的墙
+	for i in 12:
+		var q := PhysicsShapeQueryParameters2D.new()
+		q.shape = shape
+		q.transform = Transform2D(0.0, global_position)
+		q.collision_mask = collision_mask
+		if _ignore != null:
+			q.exclude = [_ignore.get_rid()]
+		if space.intersect_shape(q, 1).is_empty():
+			break  # 不卡墙了
+		global_position += back * 4.0
+	monitoring = true  # 位置OK，开启碰撞检测
 
 func _physics_process(delta: float) -> void:
 	velocity.y += grav * delta

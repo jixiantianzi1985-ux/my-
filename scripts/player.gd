@@ -13,8 +13,8 @@
 ## - 左键开火：动画名按武器 WEAPONS 映射，叠加在 2 号轨道（仅待机/移动，缓动0）；
 ##   冲锋枪（auto=true）长按连发——按住不放，上一发播完自动补下一发；其他武器单击单发
 ## - 投掷武器（throw=true）：按住左键拖拽，圆心=手部 point1 骨骼实时位置（跟随人物移动；半径 throw_drag_radius，鼠标只能在圆内活动），
-##   miaozhun 骨骼指向拖拽的反方向（=投掷方向），朝向=投掷方向，显示抛物线弹道预览（愤怒的小鸟式）；
-##   松开左键才播放 touzhi/fire（轨道机制和其他武器完全一样）并生成抛物线投掷物——拖得越远初速度越大、飞得越远
+##   miaozhun 骨骼跟随鼠标，朝向=鼠标方向，投掷方向=拖拽方向——三者统一（2026-12-06 用户定，不再是反向弹射）；
+##   显示抛物线弹道预览；松开左键才播放 touzhi/fire（轨道机制和其他武器完全一样）并生成抛物线投掷物——拖得越远初速度越大、飞得越远
 ## - 右键踢腿：gongyong/kick + duanqiang/attack 融合
 ## - Shift 翻滚：roll，方向=移动方向（非鼠标）；不可打断播完才结束（播完若在空中自动接 jumping）
 ## - CapsLock 奔跑：runfast，单击触发（不用长按），方向=移动方向；松开方向键即停；离地转 jumping；翻滚/跳跃/开火可打断
@@ -155,7 +155,9 @@ func _physics_process(delta: float) -> void:
 	# 投掷拖拽（仅投掷武器）：按住左键开始拖拽，圆心=手部 point1 骨骼实时位置（跟随人物移动）；
 	# 松开左键才投掷。跳跃/翻滚/奔跑等离开正常状态时取消拖拽
 	# 拖拽开始也受开火CD限制：CD 没走完按左键不进入拖拽（防止疯狂连扔）
-	if Input.is_action_just_pressed("fire") and sprite.current_is_throw() and state == State.NORMAL and _fire_cd_left <= 0.0:
+	# ⚠️ 用 is_action_pressed 而不是 just_pressed：拖拽中掉落/落地后左键还按着，
+	# 回到正常状态时自动恢复瞄准拖拽（2026-12-06 用户反馈：掉下台阶起身后瞄准没了）
+	if not _dragging and Input.is_action_pressed("fire") and sprite.current_is_throw() and state == State.NORMAL and _fire_cd_left <= 0.0:
 		_dragging = true
 	if _dragging and state != State.NORMAL:
 		_cancel_drag()
@@ -175,16 +177,14 @@ func _physics_process(delta: float) -> void:
 		_fire_cd_left -= delta
 
 	# 朝向跟鼠标（翻滚/奔跑期间除外，那两种状态用移动方向）；
-	# 拖拽投掷期间朝向=投掷方向（拖拽的反方向）——⚠️ 用【人物中心-鼠标】判定而不是投掷向量：
-	# 投掷向量起点是手部 point1，它随动画摆动会在人物中线附近反复穿越，朝向每帧翻转
-	# （用户反馈"不停的左右翻转"2026-12-06，且明确不要绝对值阈值方案）；
-	# 人物中心和鼠标都是稳定参考系，不会自己抖动，翻转一次到位
+	# 拖拽投掷期间朝向=鼠标方向（和其他武器同一逻辑，2026-12-06 用户定）；
 	# 出手后锁定朝向 throw_face_hold 秒，防止松手瞬间跟随鼠标翻转（看着像向后扔）
 	if state != State.ROLL and state != State.RUNFAST:
 		if _dragging:
-			var anchor_x: float = global_position.x - get_global_mouse_position().x
-			if absf(anchor_x) > 2.0:
-				face = 1 if anchor_x > 0 else -1
+			# 拖拽期间朝向=鼠标方向（和其他武器同一逻辑：鼠标在左朝左、在右朝右）
+			var drag_mx: float = get_global_mouse_position().x - global_position.x
+			if absf(drag_mx) > 2.0:
+				face = 1 if drag_mx > 0 else -1
 			# 鼠标正好压在中线上：保持当前朝向不变
 		elif _throw_face_hold_left > 0.0:
 			face = _throw_face  # 出手后短暂保持投掷朝向
@@ -454,21 +454,24 @@ func _aim_origin() -> Vector2:
 	return Vector2(global_position.x, _throw_origin().y)
 
 
-## 投掷向量 = 统一锚点 - 当前鼠标（与拖拽方向相反），长度钳在半径内；
-## 水平分量=人物中心-鼠标=朝向方向，不可能向后扔
+## 拖拽向量 = 当前鼠标 - 统一锚点，长度钳在半径内。
+## ⚠️ 投掷方向=拖拽方向（往哪拖往哪扔，2026-12-06 用户定，不再是愤怒的小鸟反向弹射）：
+## 朝向=鼠标方向、瞄准骨骼=鼠标位置、弹道=拖拽方向，三者完全统一
 func _drag_vector() -> Vector2:
-	var d: Vector2 = _aim_origin() - get_global_mouse_position()
+	var d: Vector2 = get_global_mouse_position() - _aim_origin()
 	if d.length() > throw_drag_radius:
 		d = d.normalized() * throw_drag_radius
 	return d
 
 
-## 拖拽中的瞄准目标：统一锚点+投掷向量，钳制在投掷方向一侧且不进禁区
+## 拖拽中的瞄准目标：直接跟随鼠标（2026-12-06 用户要求试试不反向——原来指向拖拽反方向=投掷方向）
+## 水平位置不进入人物中心 ±throw_aim_dead_zone（按鼠标所在侧钳制，防 IK 穿帮；不再强制钳到投掷方向侧）
 func _drag_aim_target() -> Vector2:
-	var target: Vector2 = _aim_origin() + _drag_vector()
+	var target: Vector2 = get_global_mouse_position()
 	var dx: float = target.x - global_position.x
-	if signf(dx) != float(face) or absf(dx) < throw_aim_dead_zone:
-		target.x = global_position.x + face * throw_aim_dead_zone  # 钳到投掷方向一侧边缘
+	if absf(dx) < throw_aim_dead_zone:
+		var side := signf(dx) if dx != 0.0 else float(face)
+		target.x = global_position.x + side * throw_aim_dead_zone
 	return target
 
 

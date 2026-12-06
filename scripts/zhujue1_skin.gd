@@ -217,10 +217,12 @@ func disable_aim() -> void:
 ## 原因：update_world_transform 会从本地坐标重新算出世界坐标并解算 IK，
 ## 只改世界坐标会被这次重算覆盖回去；改本地坐标才能留下来并带动手臂。
 func _process(delta: float) -> void:
-	if Engine.is_editor_hint():
-		return
-	# 手动模式：由脚本驱动骨架（动画推进 + 姿态计算 + 约束解算）
+	# 手动模式：由脚本驱动骨架（动画推进 + 姿态计算 + 约束解算）。
+	# ⚠️ 编辑器预览也必须更新——手动模式下编辑器里不更新就什么都不渲染
+	# （2026-12-06 用户反馈：套装+武器在编辑器场景里一直不显示，运行时正常）
 	update_skeleton(delta)
+	if Engine.is_editor_hint():
+		return  # 编辑器里只渲染，不做瞄准骨骼覆盖
 	if aim_test_lock or not _aim_enabled:
 		return
 	var bone = get_skeleton().find_bone(AIM_BONE)
