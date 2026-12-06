@@ -107,6 +107,11 @@ func current_is_throw() -> bool:
 	return WEAPONS[current_weapon].get("throw", false)
 
 
+## 当前武器的代号（jinzhan/jiqiang/juji/laifu/shouqiang/touzhi/yugan；player.gd 按它查开火 CD）
+func current_weapon_id() -> String:
+	return WEAPONS[current_weapon]["id"]
+
+
 ## 当前武器的待机下半身动画（0 号轨道；默认 gongyong/idledown）
 func current_idle_anim() -> String:
 	return WEAPONS[current_weapon].get("idle", "gongyong/idledown")

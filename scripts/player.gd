@@ -57,6 +57,17 @@ extends CharacterBody2D
 ## 投掷瞄准水平禁区（像素）：拖拽时瞄准骨骼的水平位置不进入人物中心 ±该值范围，
 ## 越界钳到投掷方向一侧的边缘——和瞄准的 aim_dead_zone 同理，防止 IK 穿帮（用户要求 2026-12-06）
 @export var throw_aim_dead_zone := 140.0
+## 投掷后瞄准骨骼保持秒数：出手后保持出手瞬间的瞄准姿势这么久再恢复跟随鼠标（用户要求 2026-12-06）
+@export var throw_aim_hold := 0.5
+## 开火CD（秒）：每把武器的最小开火间隔，点 Player 节点在右侧逐把调
+## 冲锋枪长按连发也受它限制（射速上限）；近战/鱼竿没有开火动画，预留备用
+@export var cd_jinzhan := 0.4
+@export var cd_jiqiang := 0.1
+@export var cd_juji := 1.0
+@export var cd_laifu := 0.5
+@export var cd_shouqiang := 0.25
+@export var cd_touzhi := 0.8
+@export var cd_yugan := 0.5
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := true
 
@@ -81,6 +92,9 @@ var _dragging := false         # 投掷拖拽中（按住左键）
 var _throw_line: Line2D = null    # 弹道预览虚线（拖拽中显示）
 var _throw_face := 1              # 出手瞬间锁定的朝向（投掷后保持一段时间）
 var _throw_face_hold_left := 0.0  # 投掷后朝向锁定的剩余时间
+var _hold_aim_target := Vector2.ZERO  # 出手瞬间的瞄准目标（保持期间用）
+var _throw_aim_hold_left := 0.0   # 投掷后瞄准骨骼保持的剩余时间
+var _fire_cd_left := 0.0          # 开火CD剩余时间（每把武器独立，见 cd_xxx 参数）
 
 
 func _ready() -> void:
@@ -140,7 +154,8 @@ func _physics_process(delta: float) -> void:
 
 	# 投掷拖拽（仅投掷武器）：按住左键开始拖拽，圆心=手部 point1 骨骼实时位置（跟随人物移动）；
 	# 松开左键才投掷。跳跃/翻滚/奔跑等离开正常状态时取消拖拽
-	if Input.is_action_just_pressed("fire") and sprite.current_is_throw() and state == State.NORMAL:
+	# 拖拽开始也受开火CD限制：CD 没走完按左键不进入拖拽（防止疯狂连扔）
+	if Input.is_action_just_pressed("fire") and sprite.current_is_throw() and state == State.NORMAL and _fire_cd_left <= 0.0:
 		_dragging = true
 	if _dragging and state != State.NORMAL:
 		_cancel_drag()
@@ -152,6 +167,12 @@ func _physics_process(delta: float) -> void:
 	# 投掷后朝向锁定计时：倒计时结束后恢复跟随鼠标
 	if _throw_face_hold_left > 0.0:
 		_throw_face_hold_left -= delta
+	# 投掷后瞄准保持计时：倒计时结束后恢复跟随鼠标
+	if _throw_aim_hold_left > 0.0:
+		_throw_aim_hold_left -= delta
+	# 开火CD倒计时
+	if _fire_cd_left > 0.0:
+		_fire_cd_left -= delta
 
 	# 朝向跟鼠标（翻滚/奔跑期间除外，那两种状态用移动方向）；
 	# 拖拽投掷期间朝向=投掷方向（拖拽的反方向）——⚠️ 用【人物中心-鼠标】判定而不是投掷向量：
@@ -208,19 +229,19 @@ func _physics_process(delta: float) -> void:
 			sprite.scale.x = -face
 
 	# 瞄准骨骼转鼠标（仅上身持枪瞄准激活的状态；缓动在 sprite 脚本里做）
-	# 拖拽投掷期间：骨骼目标=【人物中心+投掷向量】（2026-12-06 用户定）。
-	# 不能从手部 point1 算——手被动画甩到身后时骨骼会跟着落在身后，
-	# 和人物中心算的投掷方向/朝向打架（"朝正面却向后扔"）。
-	# 只有弹道预览线和投掷物出手点跟随 point1（真实手部位置）。
-	# 骨骼水平位置保持在投掷方向一侧、不进入人物中心 ±throw_aim_dead_zone（防 IK 穿帮）
+	# 拖拽投掷期间：骨骼目标=【统一锚点（X=人物中心，Y=point1高度）+投掷向量】（2026-12-06 用户定）。
+	# X 必须归零到人物中心——从手部 point1 算时，手被动画甩到身后骨骼就跟着落在身后，
+	# 投掷向量的水平分量和朝向打架（"朝正面却向后扔"/"又能朝后扔"）。
+	# Y 用 point1 实时高度——按下左键时骨骼垂直位置与手部统一，再随鼠标拖拽偏移。
+	# 只有弹道预览线和投掷物出手点完全跟随 point1。
+	# 骨骼水平位置保持在投掷方向一侧、不进入人物中心 ±throw_aim_dead_zone（防 IK 穿帮）；
+	# 出手后保持瞄准姿势 throw_aim_hold 秒再恢复跟随鼠标（2026-12-06 用户要求）
 	if state == State.NORMAL or state == State.KICK:
 		if _dragging:
-			var target: Vector2 = global_position + _drag_vector()
-			var dx: float = target.x - global_position.x
-			if signf(dx) != float(face) or absf(dx) < throw_aim_dead_zone:
-				target.x = global_position.x + face * throw_aim_dead_zone  # 钳到投掷方向一侧边缘
-			sprite.set_aim_target(target)
+			sprite.set_aim_target(_drag_aim_target())
 			_update_throw_preview()
+		elif _throw_aim_hold_left > 0.0:
+			sprite.set_aim_target(_hold_aim_target)  # 出手后保持瞄准姿势
 		else:
 			sprite.set_aim_target(get_global_mouse_position())
 	else:
@@ -247,13 +268,15 @@ func _state_normal(dir: float) -> void:
 	# 连发武器（冲锋枪）：长按左键，上一发动画播完立刻补下一发（_fire_playing 防每帧重播）
 	# 投掷武器：走拖拽流程（按住拖拽、松开投掷），不走这里的普通开火
 	# 单发武器（其他）：单击一次打一发
-	var want_fire: bool
-	if sprite.current_fire_auto():
-		want_fire = Input.is_action_pressed("fire") and not _fire_playing
-	elif sprite.current_is_throw():
-		want_fire = false
-	else:
-		want_fire = Input.is_action_just_pressed("fire")
+	# 所有武器都受开火CD限制（每把独立，cd_xxx 参数可调）
+	var want_fire := false
+	if _fire_cd_left <= 0.0:
+		if sprite.current_fire_auto():
+			want_fire = Input.is_action_pressed("fire") and not _fire_playing
+		elif sprite.current_is_throw():
+			want_fire = false
+		else:
+			want_fire = Input.is_action_just_pressed("fire")
 	if want_fire and state == State.NORMAL:
 		_fire()
 
@@ -303,7 +326,7 @@ func _state_runfast(dir: float, delta: float) -> void:
 	if Input.is_action_just_pressed("roll") and is_on_floor():
 		_enter_roll(dir)
 		return
-	if Input.is_action_just_pressed("fire"):
+	if Input.is_action_just_pressed("fire") and _fire_cd_left <= 0.0:
 		_enter_normal()
 		_fire()
 		return
@@ -397,18 +420,56 @@ func _fire() -> void:
 		return
 	sprite.play_track(anim, false, 2, 0.0)
 	_fire_playing = true  # 标记开火动画播放中；播完回调里清零（连发武器靠它补下一发）
+	_fire_cd_left = _weapon_cd()  # 开火成功才重置CD；CD期间无法再次开火
 	_log("开火! (%s)" % anim)
+
+
+## 当前武器的开火CD（秒）：读 cd_xxx 参数，每把独立可调
+func _weapon_cd() -> float:
+	match sprite.current_weapon_id():
+		"jinzhan":
+			return cd_jinzhan
+		"jiqiang":
+			return cd_jiqiang
+		"juji":
+			return cd_juji
+		"laifu":
+			return cd_laifu
+		"shouqiang":
+			return cd_shouqiang
+		"touzhi":
+			return cd_touzhi
+		"yugan":
+			return cd_yugan
+	return 0.3  # 兜底默认值（新武器忘了配时用）
 
 
 ## ============ 投掷拖拽（愤怒的小鸟式） ============
 
-## 投掷向量 = 圆心 - 当前鼠标（与拖拽方向相反），长度钳在半径内；
-## 圆心=手部 point1 骨骼实时位置——人物移动时圆心跟手走，不会飘走（2026-12-06 用户反馈修正）
+## 投掷的统一锚点：X=人物中心、Y=手部 point1 实时高度（2026-12-06 终版）。
+## X 必须归零到人物中心——用 point1 时手一旦被动画甩到身后，
+## 投掷向量的水平分量就带着身后偏移，和朝向相反（"又能朝后扔"）；
+## Y 用 point1 高度——按下左键时与手部垂直统一
+func _aim_origin() -> Vector2:
+	return Vector2(global_position.x, _throw_origin().y)
+
+
+## 投掷向量 = 统一锚点 - 当前鼠标（与拖拽方向相反），长度钳在半径内；
+## 水平分量=人物中心-鼠标=朝向方向，不可能向后扔
 func _drag_vector() -> Vector2:
-	var d: Vector2 = _throw_origin() - get_global_mouse_position()
+	var d: Vector2 = _aim_origin() - get_global_mouse_position()
 	if d.length() > throw_drag_radius:
 		d = d.normalized() * throw_drag_radius
 	return d
+
+
+## 拖拽中的瞄准目标：统一锚点+投掷向量，钳制在投掷方向一侧且不进禁区
+func _drag_aim_target() -> Vector2:
+	var target: Vector2 = _aim_origin() + _drag_vector()
+	var dx: float = target.x - global_position.x
+	if signf(dx) != float(face) or absf(dx) < throw_aim_dead_zone:
+		target.x = global_position.x + face * throw_aim_dead_zone  # 钳到投掷方向一侧边缘
+	return target
 
 
 ## 当前拖拽对应的投掷初速度：方向=拖拽反方向，力度=拖拽距离/半径（拖得越远飞得越远）
@@ -429,6 +490,9 @@ func _throw_release() -> void:
 	# 锁定出手瞬间的朝向，保持 throw_face_hold 秒再恢复跟随鼠标（防止看着像向后扔）
 	_throw_face = face
 	_throw_face_hold_left = throw_face_hold
+	# 记录出手瞬间的瞄准目标（含钳制），保持 throw_aim_hold 秒再恢复跟随鼠标
+	_hold_aim_target = _drag_aim_target()
+	_throw_aim_hold_left = throw_aim_hold
 	_log("投掷! 初速度 %.0f" % vel.length())
 
 
