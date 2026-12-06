@@ -40,7 +40,7 @@ const WEAPONS: Array[Dictionary] = [
 	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false},
 	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang", "attack": "duanqiang/attack",  "fire": "duanqiang/fire",  "auto": false},
 	{"id": "touzhi",    "skin": "wuqi/touzhi/touzhi01",     "anim": "touzhi",     "attack": "touzhi/attack",     "fire": "touzhi/fire",      "auto": false, "idle": "touzhi/idle", "move": "gongyong/run", "throw": true},
-	{"id": "yugan",     "skin": "wuqi/yugan/yugan01",       "anim": "diaoyu",     "attack": "diaoyu/attack",     "fire": "",                "auto": false},
+	{"id": "yugan",     "skin": "wuqi/yugan/yugan01",       "anim": "diaoyu",     "attack": "diaoyu/attack",     "fire": "",                "auto": false, "no_wheel": true},
 ]
 
 ## 开局默认武器（0~6，对应上面清单的顺序；默认 4=手枪，点 SpineSprite 节点在右侧可改）
@@ -64,8 +64,12 @@ func _ready() -> void:
 
 ## 滚轮切换：step=+1 下一把，-1 上一把。
 ## 滚到第一把或最后一把就停住，不循环。
+## ⚠️ 带 no_wheel 的武器（鱼竿）不进滚轮：钓鱼专用，按 F 自动切换（2026-12-06 用户定）
 func switch_weapon(step: int) -> void:
-	var target = clampi(current_weapon + step, 0, WEAPONS.size() - 1)
+	var max_wheel := WEAPONS.size() - 1
+	while max_wheel > 0 and WEAPONS[max_wheel].get("no_wheel", false):
+		max_wheel -= 1
+	var target = clampi(current_weapon + step, 0, max_wheel)
 	if target == current_weapon:
 		return  # 已经到顶/到底了
 	switch_weapon_to(target)

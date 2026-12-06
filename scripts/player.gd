@@ -18,6 +18,12 @@
 ## - 右键踢腿：gongyong/kick + duanqiang/attack 融合
 ## - Shift 翻滚：roll，方向=移动方向（非鼠标）；不可打断播完才结束（播完若在空中自动接 jumping）
 ## - CapsLock 奔跑：runfast，单击触发（不用长按），方向=移动方向；松开方向键即停；离地转 jumping；翻滚/跳跃/开火可打断
+## - S 下蹲（按住）：gongyong/down 循环 + 武器 attack 融合；不能移动/跳跃/翻滚/奔跑，但可以开枪（规则同正常状态）；松开S起身
+## - F 钓鱼（鱼竿专用，不在滚轮里）：按F自动切鱼竿+抛竿(fishing_begin→fishing_loop循环等鱼)；
+##   鱼上钩后长按左键拉杆(deadlock_begin→deadlock_loop1鼠标在左/loop2鼠标在右)；
+##   鱼产生随机左右力(平滑变动)，玩家按住左键移动鼠标产生反向力抵消（鼠标距离=力大小），
+##   合力失衡超阈值持续一段时间=鱼逃跑(回fish_idle)，保持平衡则鱼体力耗尽→deadlock_end→fish_idle；
+##   fish_idle时按F重新抛竿；钓鱼中按F/跳跃/翻滚/滚轮=收竿切回之前的武器；钓鱼时不能移动
 
 extends CharacterBody2D
 
@@ -68,15 +74,39 @@ extends CharacterBody2D
 @export var cd_shouqiang := 0.25
 @export var cd_touzhi := 0.8
 @export var cd_yugan := 0.5
+## ============ 钓鱼参数（都可在检查器调）============
+## 抛竿后鱼上钩的最短/最长等待（秒，随机）——以后接提示小特效
+@export var fish_bite_min := 2.0
+@export var fish_bite_max := 5.0
+## 鱼的力：换方向的平均间隔（秒，实际±50%随机）
+@export var fish_force_interval := 1.2
+## 鱼的最大力（0~1，1=需要鼠标拉满才能抵消）
+@export var fish_force_max := 0.8
+## 鱼的力平滑速度（越大鱼的变向越突然，越小越平滑）
+@export var fish_force_smooth := 2.0
+## 鼠标拉满距离（像素）：鼠标离人物这么远时玩家的拉力最大
+@export var player_force_range := 300.0
+## 失衡阈值：合力（鱼的力+玩家的力）绝对值超过它开始累计逃跑
+@export var fish_escape_threshold := 0.4
+## 逃跑时间（秒）：持续失衡这么久鱼逃跑
+@export var fish_escape_time := 1.5
+## 鱼体力消耗速度（/秒）：保持平衡时鱼的体力持续下降，降到0钓上来
+@export var fish_stamina_drain := 0.25
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := true
 
-enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK }
+enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK, CROUCH, FISHING }
+
+## 钓鱼子阶段：抛竿→等鱼→拉杆起手→拉扯→收鱼→鱼护待机
+enum FishPhase { CAST, WAIT, PULL_BEGIN, PULL, CATCH, IDLE }
 
 @onready var sprite = $SpineSprite
 
 ## 投掷物场景（占位弹道，战斗闭环时扩展伤害）
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
+
+## 钓鱼辅助UI脚本（力度条+上钩提示）
+const FISHING_UI_SCRIPT := preload("res://scripts/fishing_ui.gd")
 
 var gravity: float = ProjectSettings.get_setting("physics/2d/default_gravity")
 
@@ -95,6 +125,17 @@ var _throw_face_hold_left := 0.0  # 投掷后朝向锁定的剩余时间
 var _hold_aim_target := Vector2.ZERO  # 出手瞬间的瞄准目标（保持期间用）
 var _throw_aim_hold_left := 0.0   # 投掷后瞄准骨骼保持的剩余时间
 var _fire_cd_left := 0.0          # 开火CD剩余时间（每把武器独立，见 cd_xxx 参数）
+# ============ 钓鱼状态变量 ============
+var _fish_phase: FishPhase = FishPhase.IDLE  # 钓鱼子阶段
+var _prev_weapon := 0             # 钓鱼前拿的武器（收竿时切回去）
+var _fish_bite_timer := 0.0       # 鱼上钩倒计时
+var _fish_bitten := false         # 鱼已上钩（等待玩家长按左键拉杆）
+var _fish_force := 0.0            # 鱼当前的力（-1=左 ~ 1=右，平滑变动）
+var _fish_force_target := 0.0     # 鱼的力的目标值（随机，定时换）
+var _fish_force_timer := 0.0      # 鱼换力倒计时
+var _fish_stamina := 1.0          # 鱼的体力（0=钓上来）
+var _fish_imbalance := 0.0        # 失衡累计时间（超过 fish_escape_time 鱼逃跑）
+var _fish_ui: Control = null      # 钓鱼辅助UI（力度条+上钩提示，进钓鱼才创建）
 
 
 func _ready() -> void:
@@ -110,6 +151,8 @@ func _register_input_actions() -> void:
 	_add_mouse_action("kick", MOUSE_BUTTON_RIGHT)
 	_add_key_action("roll", KEY_SHIFT)
 	_add_key_action("runfast", KEY_CAPSLOCK)
+	_add_key_action("crouch", KEY_S)  # 下蹲=S（按住下蹲，松开起身）
+	_add_key_action("fish", KEY_F)    # 钓鱼=F（自动切鱼竿/收竿）
 	_add_move_action("move_left", [KEY_A, KEY_LEFT])
 	_add_move_action("move_right", [KEY_D, KEY_RIGHT])
 
@@ -142,24 +185,27 @@ func _add_move_action(action: String, keycodes: Array[Key]) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	# 武器切换：滚轮上=上一把，滚轮下=下一把
-	if Input.is_action_just_pressed("switch_weapon_up"):
-		sprite.switch_weapon(-1)
-		_refresh_upper_on_switch()
-		_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
-	elif Input.is_action_just_pressed("switch_weapon_down"):
-		sprite.switch_weapon(1)
-		_refresh_upper_on_switch()
-		_cancel_drag()
+	# 武器切换：滚轮上=上一把，滚轮下=下一把（钓鱼中滚轮=收竿退出）
+	if Input.is_action_just_pressed("switch_weapon_up") or Input.is_action_just_pressed("switch_weapon_down"):
+		if state == State.FISHING:
+			_exit_fishing()
+		else:
+			sprite.switch_weapon(-1 if Input.is_action_just_pressed("switch_weapon_up") else 1)
+			_refresh_upper_on_switch()
+			_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
+
+	# 钓鱼键：F（不在钓鱼=开始钓鱼；鱼护待机=重新抛竿；钓鱼中=收竿）
+	if Input.is_action_just_pressed("fish"):
+		_on_fish_key()
 
 	# 投掷拖拽（仅投掷武器）：按住左键开始拖拽，圆心=手部 point1 骨骼实时位置（跟随人物移动）；
 	# 松开左键才投掷。跳跃/翻滚/奔跑等离开正常状态时取消拖拽
 	# 拖拽开始也受开火CD限制：CD 没走完按左键不进入拖拽（防止疯狂连扔）
 	# ⚠️ 用 is_action_pressed 而不是 just_pressed：拖拽中掉落/落地后左键还按着，
 	# 回到正常状态时自动恢复瞄准拖拽（2026-12-06 用户反馈：掉下台阶起身后瞄准没了）
-	if not _dragging and Input.is_action_pressed("fire") and sprite.current_is_throw() and state == State.NORMAL and _fire_cd_left <= 0.0:
+	if not _dragging and Input.is_action_pressed("fire") and sprite.current_is_throw() and (state == State.NORMAL or state == State.CROUCH) and _fire_cd_left <= 0.0:
 		_dragging = true
-	if _dragging and state != State.NORMAL:
+	if _dragging and state != State.NORMAL and state != State.CROUCH:
 		_cancel_drag()
 	if _dragging and Input.is_action_just_released("fire"):
 		_throw_release()
@@ -176,10 +222,11 @@ func _physics_process(delta: float) -> void:
 	if _fire_cd_left > 0.0:
 		_fire_cd_left -= delta
 
-	# 朝向跟鼠标（翻滚/奔跑期间除外，那两种状态用移动方向）；
+	# 朝向跟鼠标（翻滚/奔跑期间除外，那两种状态用移动方向；钓鱼期间朝向锁定——
+	# 鱼塘只有一个方向，不需要翻转，2026-12-06 用户定）；
 	# 拖拽投掷期间朝向=鼠标方向（和其他武器同一逻辑，2026-12-06 用户定）；
 	# 出手后锁定朝向 throw_face_hold 秒，防止松手瞬间跟随鼠标翻转（看着像向后扔）
-	if state != State.ROLL and state != State.RUNFAST:
+	if state != State.ROLL and state != State.RUNFAST and state != State.FISHING:
 		if _dragging:
 			# 拖拽期间朝向=鼠标方向（和其他武器同一逻辑：鼠标在左朝左、在右朝右）
 			var drag_mx: float = get_global_mouse_position().x - global_position.x
@@ -216,6 +263,10 @@ func _physics_process(delta: float) -> void:
 			velocity.x = 0.0
 			if not is_on_floor():
 				_enter_jumping()
+		State.CROUCH:
+			_state_crouch()
+		State.FISHING:
+			_state_fishing(delta)
 
 	move_and_slide()
 
@@ -236,7 +287,7 @@ func _physics_process(delta: float) -> void:
 	# 只有弹道预览线和投掷物出手点完全跟随 point1。
 	# 骨骼水平位置保持在投掷方向一侧、不进入人物中心 ±throw_aim_dead_zone（防 IK 穿帮）；
 	# 出手后保持瞄准姿势 throw_aim_hold 秒再恢复跟随鼠标（2026-12-06 用户要求）
-	if state == State.NORMAL or state == State.KICK:
+	if state == State.NORMAL or state == State.KICK or state == State.CROUCH:
 		if _dragging:
 			sprite.set_aim_target(_drag_aim_target())
 			_update_throw_preview()
@@ -253,7 +304,9 @@ func _physics_process(delta: float) -> void:
 func _state_normal(dir: float) -> void:
 	velocity.x = _normal_move(dir)
 
-	if Input.is_action_just_pressed("ui_accept") and is_on_floor():
+	if Input.is_action_pressed("crouch") and is_on_floor():
+		_enter_crouch()
+	elif Input.is_action_just_pressed("ui_accept") and is_on_floor():
 		_enter_jumpup()
 	elif Input.is_action_just_pressed("roll") and is_on_floor():
 		_enter_roll(dir)
@@ -351,9 +404,9 @@ func _enter_normal() -> void:
 	_log("状态: NORMAL")
 
 
-## 换武器后刷新上半身动画：正常状态下立即换到新武器的攻击动画
+## 换武器后刷新上半身动画：正常/下蹲状态下立即换到新武器的攻击动画
 func _refresh_upper_on_switch() -> void:
-	if state == State.NORMAL:
+	if state == State.NORMAL or state == State.CROUCH:
 		_set_upper(sprite.current_attack_anim(), true)
 
 
@@ -409,6 +462,39 @@ func _enter_kick() -> void:
 	_log("状态: KICK")
 
 
+## 进入下蹲：下半身 gongyong/down 循环 + 上身武器 attack 融合
+## 下蹲时不能移动/跳跃/翻滚/奔跑，但可以开枪（用户定 2026-12-06）
+func _enter_crouch() -> void:
+	state = State.CROUCH
+	_set_base("gongyong/down", true)
+	_set_upper(sprite.current_attack_anim(), true)
+	_log("状态: CROUCH")
+
+
+## 下蹲状态：站住不动；松开S起身；走出平台边缘转下落；开火逻辑和正常状态一样
+func _state_crouch() -> void:
+	velocity.x = 0.0  # 下蹲不能移动
+
+	if not Input.is_action_pressed("crouch"):
+		_enter_normal()  # 松开S起身
+		return
+	if not is_on_floor():
+		_enter_jumping()  # 下蹲时平台塌了等情况
+		return
+
+	# 开火：和正常状态完全同一套规则（连发/单发/CD/投掷拖拽）
+	var want_fire := false
+	if _fire_cd_left <= 0.0:
+		if sprite.current_fire_auto():
+			want_fire = Input.is_action_pressed("fire") and not _fire_playing
+		elif sprite.current_is_throw():
+			want_fire = false
+		else:
+			want_fire = Input.is_action_just_pressed("fire")
+	if want_fire:
+		_fire()
+
+
 func _fire() -> void:
 	# 开火叠加在 2 号轨道，缓动为 0（瞬间切入），不影响 base/upper
 	# 动画名按武器映射（机枪=fire1，来福枪/狙击=fire2，手枪=duanqiang/fire，见 WEAPONS 表）
@@ -442,6 +528,147 @@ func _weapon_cd() -> float:
 		"yugan":
 			return cd_yugan
 	return 0.3  # 兜底默认值（新武器忘了配时用）
+
+
+## ============ 钓鱼（F键，鱼竿专用） ============
+
+## F键入口：三种情况——没在钓鱼=开始钓鱼；鱼护待机=重新抛竿；钓鱼中=收竿
+func _on_fish_key() -> void:
+	if state == State.FISHING:
+		if _fish_phase == FishPhase.IDLE:
+			_fish_cast()
+		else:
+			_exit_fishing()
+	elif state == State.NORMAL and is_on_floor():
+		_enter_fishing()
+
+
+## 开始钓鱼：记住当前武器，切鱼竿，抛竿；显示钓鱼辅助UI
+func _enter_fishing() -> void:
+	_prev_weapon = sprite.current_weapon
+	sprite.switch_weapon_to(6)  # 鱼竿
+	_cancel_drag()
+	state = State.FISHING
+	if _fish_ui == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 10
+		add_child(layer)
+		_fish_ui = FISHING_UI_SCRIPT.new()
+		layer.add_child(_fish_ui)
+	_fish_ui.visible = true
+	_fish_ui.threshold = fish_escape_threshold
+	_fish_cast()
+	_log("状态: FISHING (开始钓鱼)")
+
+
+## 抛竿：fishing_begin 播一次，完成后（动画回调里）接 fishing_loop 循环等鱼
+func _fish_cast() -> void:
+	_fish_phase = FishPhase.CAST
+	_fish_bitten = false
+	_clear_upper()
+	_set_base("diaoyu/fishing_begin", false)
+	_log("钓鱼: 抛竿")
+
+
+## 收竿退出：切回钓鱼前的武器，回正常状态；隐藏钓鱼UI
+func _exit_fishing() -> void:
+	sprite.switch_weapon_to(_prev_weapon)
+	_fish_phase = FishPhase.IDLE
+	if _fish_ui != null:
+		_fish_ui.visible = false
+	_enter_normal()
+	_log("钓鱼: 收竿")
+
+
+## 钓鱼状态主逻辑：站住不动，按子阶段走
+func _state_fishing(delta: float) -> void:
+	velocity.x = 0.0  # 钓鱼时不能移动
+
+	# 跳跃/翻滚=收竿退出
+	if Input.is_action_just_pressed("ui_accept") or Input.is_action_just_pressed("roll"):
+		_exit_fishing()
+		return
+	if not is_on_floor():
+		_exit_fishing()  # 脚下塌了直接收竿
+		return
+
+	match _fish_phase:
+		FishPhase.WAIT:
+			_fish_ui.bitten = _fish_bitten  # 上钩闪烁提示
+			_fish_ui.pulling = false
+			# 等鱼上钩（随机时间；上钩提示小特效以后做）
+			if not _fish_bitten:
+				_fish_bite_timer -= delta
+				if _fish_bite_timer <= 0.0:
+					_fish_bitten = true
+					_log("钓鱼: 鱼上钩了! 长按左键拉杆")
+			# 鱼上钩后：长按左键开始拉扯
+			elif Input.is_action_pressed("fire"):
+				_fish_phase = FishPhase.PULL_BEGIN
+				_fish_stamina = 1.0
+				_fish_imbalance = 0.0
+				_fish_force = 0.0
+				_fish_force_target = 0.0
+				_fish_force_timer = 0.0
+				_set_base("diaoyu/fishing_deadlock_begin", false)
+				_log("钓鱼: 拉杆!")
+		FishPhase.PULL:
+			_fish_ui.bitten = false
+			_fish_ui.pulling = true
+			_update_fish_struggle(delta)
+
+
+## 拉扯阶段：鱼的随机力 vs 玩家的鼠标反向力
+func _update_fish_struggle(delta: float) -> void:
+	# 鱼的力：定时随机换方向和大小，平滑逼近目标（两个力都平滑变动）
+	_fish_force_timer -= delta
+	if _fish_force_timer <= 0.0:
+		_fish_force_timer = fish_force_interval * randf_range(0.5, 1.5)
+		_fish_force_target = randf_range(-1.0, 1.0) * fish_force_max
+	_fish_force = lerpf(_fish_force, _fish_force_target, minf(1.0, fish_force_smooth * delta))
+
+	# 玩家的力：按住左键，鼠标所在侧=拉力方向，鼠标距离=力大小（松开左键=不发力）
+	var player_force := 0.0
+	var mouse_dx: float = get_global_mouse_position().x - global_position.x
+	if Input.is_action_pressed("fire"):
+		player_force = clampf(mouse_dx / player_force_range, -1.0, 1.0)
+
+	# 拉扯动画：鼠标在人物前方=loop1，后方=loop2（2026-12-06 用户定：按朝向的前后算，不按屏幕左右；
+	# 中线附近保持当前，防来回切）
+	if absf(mouse_dx) > 20.0:
+		var want := "diaoyu/fishing_deadlock_loop1" if mouse_dx * face > 0 else "diaoyu/fishing_deadlock_loop2"
+		if _base_anim != want:
+			_set_base(want, true)
+
+	# 合力：玩家要拉鱼的反方向才能抵消。失衡超阈值开始累计逃跑；保持平衡则消耗鱼体力
+	var balance: float = _fish_force + player_force
+	_fish_ui.balance = balance  # 力度条圆球位置
+	_fish_ui.stamina = _fish_stamina  # 鱼体力数字
+	if absf(balance) > fish_escape_threshold:
+		_fish_imbalance += delta
+		if _fish_imbalance >= fish_escape_time:
+			_fish_escape()
+	else:
+		_fish_imbalance = maxf(0.0, _fish_imbalance - delta * 2.0)  # 恢复比累计快一点
+		_fish_stamina -= fish_stamina_drain * delta
+		if _fish_stamina <= 0.0:
+			_fish_caught()
+
+
+## 鱼钓上来了：播 deadlock_end（拉鱼），完成后（回调里）接 fish_idle 等待再抛
+func _fish_caught() -> void:
+	_fish_phase = FishPhase.CATCH
+	_fish_bitten = false
+	_set_base("diaoyu/fishing_deadlock_end", false)
+	_log("钓鱼: 钓上来了!")
+
+
+## 鱼逃跑：回 fish_idle，需要重新抛竿（逃跑表现/提示以后做）
+func _fish_escape() -> void:
+	_fish_phase = FishPhase.IDLE
+	_fish_bitten = false
+	_set_base("diaoyu/fish_idle", true)
+	_log("钓鱼: 鱼跑了…按F重新抛竿")
 
 
 ## ============ 投掷拖拽（愤怒的小鸟式） ============
@@ -603,6 +830,26 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 						_enter_normal()
 					else:
 						_enter_jumping(true)
+			State.FISHING:
+				# 钓鱼阶段流转：抛竿完→等鱼；拉杆起手完→拉扯循环；收鱼完→鱼护待机
+				match _fish_phase:
+					FishPhase.CAST:
+						if anim == "diaoyu/fishing_begin":
+							_fish_phase = FishPhase.WAIT
+							_fish_bite_timer = randf_range(fish_bite_min, fish_bite_max)
+							_set_base("diaoyu/fishing_loop", true)
+							_log("钓鱼: 等待上钩…")
+					FishPhase.PULL_BEGIN:
+						if anim == "diaoyu/fishing_deadlock_begin":
+							_fish_phase = FishPhase.PULL
+							var mdx: float = get_global_mouse_position().x - global_position.x
+							# 鼠标在人物前方=loop1，后方=loop2（按朝向算）
+							_set_base("diaoyu/fishing_deadlock_loop1" if mdx * face > 0 else "diaoyu/fishing_deadlock_loop2", true)
+					FishPhase.CATCH:
+						if anim == "diaoyu/fishing_deadlock_end":
+							_fish_phase = FishPhase.IDLE
+							_set_base("diaoyu/fish_idle", true)
+							_log("钓鱼: 收获入护，按F再抛一竿")
 	elif track == 2:
 		# 开火叠加层播完：清零播放标记（连发武器下一帧自动补下一发），并清掉轨道避免残留最后一帧
 		# ⚠️ 只处理真实开火动画：clear_track 会播一个名为 <empty> 的占位动画，
