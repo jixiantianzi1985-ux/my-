@@ -25,19 +25,20 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	# 用视口尺寸算位置（Control 挂在 CanvasLayer 下，size 不一定及时生效）
-	var size := get_viewport_rect().size
+	# ⚠️ 变量不能叫 size——和 Control 自带属性重名会报警告
+	var vp := get_viewport_rect().size
 	# 鱼上钩提示：中上方闪烁（红点+感叹号）
 	if bitten and not pulling:
 		if fmod(_blink, 0.6) < 0.35:
-			var c := Vector2(size.x * 0.5, size.y * 0.2)
+			var c := Vector2(vp.x * 0.5, vp.y * 0.2)
 			draw_circle(c, 18.0, Color(1.0, 0.25, 0.15))
 			draw_string(ThemeDB.fallback_font, c + Vector2(-5, 10), "!", HORIZONTAL_ALIGNMENT_CENTER, -1, 28, Color.WHITE)
 
 	# 力度条：拉扯阶段才显示
 	if pulling:
-		var bar_w := size.x * 0.5
+		var bar_w := vp.x * 0.5
 		var bar_h := 24.0
-		var center := Vector2(size.x * 0.5, size.y * 0.85)
+		var center := Vector2(vp.x * 0.5, vp.y * 0.85)
 		var rect := Rect2(center - Vector2(bar_w / 2, bar_h / 2), Vector2(bar_w, bar_h))
 		# 底框
 		draw_rect(rect, Color(0.0, 0.0, 0.0, 0.55))

@@ -30,15 +30,17 @@ const AIM_BONE := "miaozhun"
 ##           ——投掷武器只覆盖前进（move=gongyong/run），后退仍是 retrogression（用户定 2026-12-06）
 ## throw  = true 时按住左键进入拖拽投掷（愤怒的小鸟式：拖得越远飞得越远），松开才播放 fire 并生成弹道
 ##           ——投掷动画本身与其他武器共用同一套轨道机制（用户定 2026-12-06）
+## attack2 = 向前跑时的上半身动画（可选；不写=前进也融合 attack）。
+##           长枪组(changqiang)和手枪组(duanqiang)有 attack2（2026-12-07 用户新导出）
 ## 对应关系：jinzhan近战 / jiqiang冲锋枪 / juji狙击 / laifu来福（这三把用 changqiang 长枪动作）
 ##           shouqiang手枪（duanqiang 短枪动作）/ touzhi投掷 / yugan鱼竿（diaoyu 钓鱼动作）
 ## changqiang 组实测有 attack / attack2 / fire1 / fire2（2026-12-05 实测）
 const WEAPONS: Array[Dictionary] = [
-	{"id": "jinzhan",   "skin": "wuqi/jinzhan/futou01",     "anim": "jinzhan",    "attack": "jinzhan/attack",    "fire": "",                "auto": false},
-	{"id": "jiqiang",   "skin": "wuqi/jiqiang/jiqiang01",   "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire1", "auto": true},
-	{"id": "juji",      "skin": "wuqi/juji/juji01",         "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false},
-	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false},
-	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang", "attack": "duanqiang/attack",  "fire": "duanqiang/fire",  "auto": false},
+	{"id": "jinzhan",   "skin": "wuqi/jinzhan/futou01",     "anim": "jinzhan",    "attack": "jinzhan/attack",    "fire": "",                "auto": false, "idle": "jinzhan/idle", "move": "jinzhan/run", "move_back": "jinzhan/run"},
+	{"id": "jiqiang",   "skin": "wuqi/jiqiang/jiqiang01",   "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire1", "auto": true,  "attack2": "changqiang/attack2"},
+	{"id": "juji",      "skin": "wuqi/juji/juji01",         "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false, "attack2": "changqiang/attack2"},
+	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false, "attack2": "changqiang/attack2"},
+	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang", "attack": "duanqiang/attack",  "fire": "duanqiang/fire",  "auto": false, "attack2": "duanqiang/attack2"},
 	{"id": "touzhi",    "skin": "wuqi/touzhi/touzhi01",     "anim": "touzhi",     "attack": "touzhi/attack",     "fire": "touzhi/fire",      "auto": false, "idle": "touzhi/idle", "move": "gongyong/run", "throw": true},
 	{"id": "yugan",     "skin": "wuqi/yugan/yugan01",       "anim": "diaoyu",     "attack": "diaoyu/attack",     "fire": "",                "auto": false, "no_wheel": true},
 ]
@@ -132,6 +134,14 @@ func current_move_anim(forward: bool) -> String:
 
 ## 当前武器的上半身持枪/攻击动画名（1 号轨道循环用）
 func current_attack_anim() -> String:
+	return WEAPONS[current_weapon]["attack"]
+
+
+## 移动时的上半身动画（1 号轨道）：向前跑（移动方向=鼠标方向）用 attack2，
+## 没有 attack2 的武器/后退移动回落到 attack（2026-12-07 用户新导出 attack2）
+func current_attack_anim_move(forward: bool) -> String:
+	if forward:
+		return WEAPONS[current_weapon].get("attack2", WEAPONS[current_weapon]["attack"])
 	return WEAPONS[current_weapon]["attack"]
 
 
