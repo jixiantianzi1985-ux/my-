@@ -23,7 +23,7 @@
 ##   朝向=移动方向（不看鼠标，没动就保持上次方向）；待机=jinzhan/idle直接播放（不融合上半身）；
 ##   移动=jinzhan/run直接播放（快速奔跑=jinzhan/runfast）；翻滚/跳跃逻辑不变（动画组自动=jinzhan前缀）；
 ##   左键攻击（2026-12-08 新规则，不再融合）：点击=整体播放jinzhan/fire1（0号轨道缓动0，ATTACK状态：移动键无效、朝向锁定）；
-##   连击窗口combo_window=0.5s内再点=立即切fire2、再点=fire3（立即替换，无队列）；fire3后点击忽略直到动画播完回正常；窗口超时再点=重新fire1；
+##   连击窗口combo_window=0.5s内再点=立即切fire2、再点=fire3（立即替换，无队列）；**连击最小间隔0.25s：点击后0.25秒内无法再连击（COMBO_MIN_INTERVAL写死，2026-12-08用户定）**；fire3后点击忽略直到动画播完回正常；窗口超时再点=重新fire1；
 ##   每段动画事件帧start→end之间匀速前冲（无缓动），距离=melee_lunge_1/2/3（@export可调）；
 ##   前冲速度=距离÷(start→end时长)，时长用实测缓存（每局首次播放用估值0.15s，之后自动校准；fire1目前没配end事件→位移到动画结束）；
 ##   攻击中不换武器；走出平台边缘取消攻击转jumping；
@@ -108,6 +108,8 @@ extends CharacterBody2D
 @export var melee_lunge_1 := 60.0
 @export var melee_lunge_2 := 60.0
 @export var melee_lunge_3 := 80.0
+## 近战连击最小间隔（秒）：fire1/fire2 点击后这么久内无法再连击（2026-12-08 用户定，写死不调）
+const COMBO_MIN_INTERVAL := 0.25
 ## 长枪（冲锋枪/狙击枪/来福枪）开火动画播完→回到持枪动作的过渡时间（秒，0=瞬间切换）
 @export var gun_fire_end_mix := 0.12
 ## 打印状态切换日志（调试时打开，平时关掉）
@@ -158,10 +160,12 @@ var _fish_ui: Control = null      # 钓鱼辅助UI（力度条+上钩提示，�
 # ============ 近战连击/蓄力状态变量 ============
 var _combo_stage := 0             # 连击到第几级（0=未连击，1~3=fire1~fire3）
 var _combo_window := 0.0          # 连击窗口剩余时间（超时未点击，连击重置）
+var _combo_since_swing := 999.0   # 距本段连击开播的时间（连击最小间隔判定用）
 var _lunge_active := false        # 前冲位移中（动画事件帧 start→end 之间）
 var _lunge_speed := 0.0           # 前冲速度（像素/秒）=位移距离÷start到end时长
 var _lunge_start_time := 0.0      # start 事件触发时的轨道时间（测时长用）
 var _lunge_dur_cache := {}        # 各连击动画 start→end 实测时长缓存（第一次播放后启用实测值）
+var _crouch_attacking := false    # 近战下蹲攻击播放中（播完前点击无效）
 
 
 func _ready() -> void:
@@ -249,6 +253,7 @@ func _physics_process(delta: float) -> void:
 	if _fire_cd_left > 0.0:
 		_fire_cd_left -= delta
 	# 近战连击窗口倒计时（只负责关窗；攻击中的动画播完照常回正常，段数在结束/取消时重置）
+	_combo_since_swing += delta
 	if _combo_window > 0.0:
 		_combo_window -= delta
 
@@ -531,15 +536,21 @@ func _enter_kick() -> void:
 
 
 ## 进入下蹲：下半身 gongyong/down 循环 + 上身武器 attack 融合
+## 近战武器=直接播放 jinzhan/down（不融合，2026-12-08 用户定）
 ## 下蹲时不能移动/跳跃/翻滚/奔跑，但可以开枪（用户定 2026-12-06）
 func _enter_crouch() -> void:
 	state = State.CROUCH
-	_set_base("gongyong/down", true)
-	_set_upper(sprite.current_attack_anim(), true)
+	_crouch_attacking = false  # 每次进下蹲重置（防上次攻击被打断后锁死）
+	if sprite.current_weapon_id() == "jinzhan":
+		_set_base("jinzhan/down", true)
+	else:
+		_set_base("gongyong/down", true)
+		_set_upper(sprite.current_attack_anim(), true)
 	_log("状态: CROUCH")
 
 
 ## 下蹲状态：站住不动；松开S起身；走出平台边缘转下落；开火逻辑和正常状态一样
+## 近战例外：左键=直接播放 jinzhan/down_attack 一次，播完回下蹲姿势（2026-12-08 用户定）
 func _state_crouch() -> void:
 	velocity.x = 0.0  # 下蹲不能移动
 
@@ -548,6 +559,12 @@ func _state_crouch() -> void:
 		return
 	if not is_on_floor():
 		_enter_jumping()  # 下蹲时平台塌了等情况
+		return
+
+	# 近战下蹲攻击：直接播放 down_attack（不走连击/不走开火CD；播完前点击无效，2026-12-09 用户定）
+	if sprite.current_weapon_id() == "jinzhan":
+		if Input.is_action_just_pressed("fire") and not _crouch_attacking:
+			_crouch_melee_attack()
 		return
 
 	# 开火：和正常状态完全同一套规则（连发/单发/CD/投掷拖拽）
@@ -561,6 +578,17 @@ func _state_crouch() -> void:
 			want_fire = Input.is_action_just_pressed("fire")
 	if want_fire:
 		_fire()
+
+
+## 近战下蹲攻击：整体播放 jinzhan/down_attack（0号轨道，播完由完成事件回 jinzhan/down）
+func _crouch_melee_attack() -> void:
+	if not sprite.has_animation("jinzhan/down_attack"):
+		_log("近战下蹲攻击动画不存在: jinzhan/down_attack（需要在 Spine 里导出）")
+		return
+	_base_anim = "jinzhan/down_attack"
+	_crouch_attacking = true
+	sprite.play_track("jinzhan/down_attack", false, 0, 0.0)
+	_log("近战: 下蹲攻击")
 
 
 func _fire() -> void:
@@ -610,6 +638,8 @@ func _melee_click() -> void:
 		if _combo_stage >= 3 and _combo_window > 0.0:
 			return  # 第三击必须播完，期间点击忽略（用户定：直到动画播放结束）
 		if _combo_window > 0.0:
+			if _combo_since_swing < COMBO_MIN_INTERVAL:
+				return  # 连击最小间隔：点击后0.25秒内无法再连击（2026-12-08 用户定）
 			_start_melee_swing(_combo_stage + 1)
 		else:
 			_start_melee_swing(1)  # 窗口已过=重新从第一击开始
@@ -626,6 +656,7 @@ func _start_melee_swing(stage: int) -> void:
 	state = State.ATTACK
 	_combo_stage = stage
 	_combo_window = combo_window
+	_combo_since_swing = 0.0
 	_lunge_active = false
 	_lunge_speed = 0.0
 	if _upper_anim != "":
@@ -1000,6 +1031,11 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 			State.KICK:
 				if anim == "gongyong/kick":
 					_enter_normal()
+			State.CROUCH:
+				# 近战下蹲攻击播完回下蹲姿势（jinzhan/down 是循环动画，不发完成事件）
+				if anim == "jinzhan/down_attack":
+					_crouch_attacking = false
+					_set_base("jinzhan/down", true)
 			State.CHARGE:
 				# 蓄力释放的 attack2 播完才回正常（蓄力期间 base 是循环 attack，不发完成事件）
 				if anim == "jinzhan/attack2":
