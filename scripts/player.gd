@@ -22,7 +22,11 @@
 ## - 近战武器（jinzhan，2026-12-07 用户定规则）：
 ##   朝向=移动方向（不看鼠标，没动就保持上次方向）；待机=jinzhan/idle直接播放（不融合上半身）；
 ##   移动=jinzhan/run直接播放（快速奔跑=jinzhan/runfast）；翻滚/跳跃逻辑不变（动画组自动=jinzhan前缀）；
-##   左键攻击=下半身保持当前动画（待机idle/跑动run都能融合），2号轨道叠加jinzhan/fire1；连续点击=fire1后combo_interval秒接fire2，再combo_interval秒接fire3（节奏以上一个动画开播时刻为准；连击窗口combo_window，超时重置）；fire1/2/3缓动0直接播放无过渡（2026-12-07 用户修正）；
+##   左键攻击（2026-12-08 新规则，不再融合）：点击=整体播放jinzhan/fire1（0号轨道缓动0，ATTACK状态：移动键无效、朝向锁定）；
+##   连击窗口combo_window=0.5s内再点=立即切fire2、再点=fire3（立即替换，无队列）；fire3后点击忽略直到动画播完回正常；窗口超时再点=重新fire1；
+##   每段动画事件帧start→end之间匀速前冲（无缓动），距离=melee_lunge_1/2/3（@export可调）；
+##   前冲速度=距离÷(start→end时长)，时长用实测缓存（每局首次播放用估值0.15s，之后自动校准；fire1目前没配end事件→位移到动画结束）；
+##   攻击中不换武器；走出平台边缘取消攻击转jumping；
 ##   长按右键=蓄力：原地不动，融合jinzhan/attack+jinzhan/attack1；松开右键直接播放jinzhan/attack2，播完回正常
 ## - F 钓鱼（鱼竿专用，不在滚轮里）：按F自动切鱼竿+抛竿(fishing_begin→fishing_loop循环等鱼)；
 ##   鱼上钩后长按左键拉杆(deadlock_begin→deadlock_loop1鼠标在左/loop2鼠标在右)；
@@ -98,16 +102,18 @@ extends CharacterBody2D
 ## 鱼体力消耗速度（/秒）：保持平衡时鱼的体力持续下降，降到0钓上来
 @export var fish_stamina_drain := 0.25
 ## ============ 近战参数 ============
-## 近战连击间隔（秒）：fire1 → fire2 → fire3 每级之间的间隔
-@export var combo_interval := 0.2
-## 近战连击窗口（秒）：点击后这么久内再点击才算连击，超时连击重置
-@export var combo_window := 0.9
+## 近战连击窗口（秒）：点击后这么久内再点击升级下一段（fire1→fire2→fire3），超时重新从fire1开始
+@export var combo_window := 0.5
+## 三段连击的前冲位移距离（像素）：动画事件帧 start→end 之间匀速移动这段距离（无缓动），点 Player 在右侧调
+@export var melee_lunge_1 := 60.0
+@export var melee_lunge_2 := 60.0
+@export var melee_lunge_3 := 80.0
 ## 长枪（冲锋枪/狙击枪/来福枪）开火动画播完→回到持枪动作的过渡时间（秒，0=瞬间切换）
 @export var gun_fire_end_mix := 0.12
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := true
 
-enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK, CROUCH, FISHING, CHARGE }
+enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK, CROUCH, FISHING, CHARGE, ATTACK }
 
 ## 钓鱼子阶段：抛竿→等鱼→拉杆起手→拉扯→收鱼→鱼护待机
 enum FishPhase { CAST, WAIT, PULL_BEGIN, PULL, CATCH, IDLE }
@@ -151,16 +157,18 @@ var _fish_imbalance := 0.0        # 失衡累计时间（超过 fish_escape_time
 var _fish_ui: Control = null      # 钓鱼辅助UI（力度条+上钩提示，进钓鱼才创建）
 # ============ 近战连击/蓄力状态变量 ============
 var _combo_stage := 0             # 连击到第几级（0=未连击，1~3=fire1~fire3）
-var _combo_queue := 0             # 排队待播的连击数（点击太快时攒着，0.3秒一个依次播）
-var _combo_timer := 0.0           # 下一级连击动画的倒计时
-var _combo_since_fire := 999.0    # 距上一个连击动画开播的时间（连击节奏以动画为准，不以点击为准）
 var _combo_window := 0.0          # 连击窗口剩余时间（超时未点击，连击重置）
+var _lunge_active := false        # 前冲位移中（动画事件帧 start→end 之间）
+var _lunge_speed := 0.0           # 前冲速度（像素/秒）=位移距离÷start到end时长
+var _lunge_start_time := 0.0      # start 事件触发时的轨道时间（测时长用）
+var _lunge_dur_cache := {}        # 各连击动画 start→end 实测时长缓存（第一次播放后启用实测值）
 
 
 func _ready() -> void:
 	floor_snap_length = floor_snap  # 贴地吸附：防高速滚过瓦片凹凸被颠飞（默认仅 1px）
 	_register_input_actions()
 	sprite.animation_completed.connect(_on_anim_completed)
+	sprite.animation_event.connect(_on_spine_event)  # 近战前冲的事件帧（start/end）
 
 
 ## 注册额外输入动作（开火=左键 / 踢腿=右键 / 翻滚=Shift / 奔跑=CapsLock）
@@ -208,7 +216,7 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("switch_weapon_up") or Input.is_action_just_pressed("switch_weapon_down"):
 		if state == State.FISHING:
 			_exit_fishing()
-		else:
+		elif state != State.ATTACK:  # 近战挥击中不换武器（动画/前冲会乱）
 			sprite.switch_weapon(-1 if Input.is_action_just_pressed("switch_weapon_up") else 1)
 			_refresh_upper_on_switch()
 			_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
@@ -240,28 +248,15 @@ func _physics_process(delta: float) -> void:
 	# 开火CD倒计时
 	if _fire_cd_left > 0.0:
 		_fire_cd_left -= delta
-	# 近战连击计时：排队的连击按 combo_interval 间隔依次播；离开正常状态连击重置
-	_combo_since_fire += delta
-	if _combo_timer > 0.0:
-		_combo_timer -= delta
-		if _combo_timer <= 0.0 and _combo_queue > 0:
-			_combo_queue -= 1
-			_combo_stage += 1
-			_play_fire("jinzhan/fire%d" % _combo_stage)
-			if _combo_queue > 0:
-				_combo_timer = combo_interval
+	# 近战连击窗口倒计时（只负责关窗；攻击中的动画播完照常回正常，段数在结束/取消时重置）
 	if _combo_window > 0.0:
 		_combo_window -= delta
-		if _combo_window <= 0.0 or state != State.NORMAL:
-			_combo_stage = 0
-			_combo_queue = 0
-			_combo_timer = 0.0
 
 	# 朝向跟鼠标（翻滚/奔跑期间除外，那两种状态用移动方向；钓鱼期间朝向锁定——
 	# 鱼塘只有一个方向，不需要翻转，2026-12-06 用户定）；
 	# 拖拽投掷期间朝向=鼠标方向（和其他武器同一逻辑，2026-12-06 用户定）；
 	# 出手后锁定朝向 throw_face_hold 秒，防止松手瞬间跟随鼠标翻转（看着像向后扔）
-	if state != State.ROLL and state != State.RUNFAST and state != State.FISHING:
+	if state != State.ROLL and state != State.RUNFAST and state != State.FISHING and state != State.ATTACK:
 		if _dragging:
 			# 拖拽期间朝向=鼠标方向（和其他武器同一逻辑：鼠标在左朝左、在右朝右）
 			var drag_mx: float = get_global_mouse_position().x - global_position.x
@@ -308,6 +303,8 @@ func _physics_process(delta: float) -> void:
 			_state_fishing(delta)
 		State.CHARGE:
 			_state_charge()
+		State.ATTACK:
+			_state_attack()
 
 	move_and_slide()
 
@@ -364,7 +361,7 @@ func _state_normal(dir: float) -> void:
 		_enter_jumping()  # 走出平台边缘自然下落
 
 	# 开火：只在待机/移动时融合，其他动作不融合
-	# 近战武器：左键=连击（fire1→fire2→fire3，间隔 combo_interval），不走开火CD
+	# 近战武器：左键=连击（整体播放 fire1→fire2→fire3，不再融合，2026-12-08 新规则），不走开火CD
 	# 连发武器（冲锋枪）：长按左键，上一发动画播完立刻补下一发（_fire_playing 防每帧重播）
 	# 投掷武器：走拖拽流程（按住拖拽、松开投掷），不走这里的普通开火
 	# 单发武器（其他）：单击一次打一发
@@ -602,41 +599,93 @@ func _weapon_cd() -> float:
 	return 0.3  # 兜底默认值（新武器忘了配时用）
 
 
-## ============ 近战：连击 + 蓄力（2026-12-07 用户定规则） ============
+## ============ 近战：连击（2026-12-08 新规则）+ 蓄力 ============
+## 左键点击=整体播放 jinzhan/fire1（0号轨道，不再融合）；窗口（combo_window=0.5s）内
+## 再点=立即切 fire2，再点=fire3；fire3 之后的点击忽略，直到动画播放结束回正常。
+## 每段动画的事件帧 start→end 之间匀速前冲（无缓动），距离=melee_lunge_1/2/3（可调）。
 
-## 近战左键点击：下半身保持当前动画（待机=idle/跑动=run），2号轨道叠加fire1；
-## 窗口内再点=排队下一级，按 combo_interval 间隔依次播 fire2、fire3（缓动0直接切换）
+## 近战左键点击（正常状态=起第一击；攻击中=窗口内升段 / 窗口外重新 fire1）
 func _melee_click() -> void:
-	if _combo_window <= 0.0:
-		# 连击第一下：只叠加 fire1，下半身不动（2026-12-07 用户修正：待机也要能融合攻击）
-		_combo_stage = 1
-		_play_fire("jinzhan/fire1")
-		_log("近战: fire1")
-	elif _combo_stage >= 3 and _combo_queue == 0:
-		# 三连击链已全部播完（窗口还没超时）：立即开始新一轮 fire1
-		# （2026-12-07 修复"三连击后有概率不能再攻击"——此时点击原本会被吞）
-		_combo_stage = 1
-		_play_fire("jinzhan/fire1")
-		_log("近战: 新一轮 fire1")
-	elif _combo_stage + _combo_queue < 3:
-		# 连击窗口内再点：排队下一级（最多 fire3）
-		_combo_queue += 1
-		if _combo_timer <= 0.0:
-			# 节奏以"上一个连击动画开播时刻"为准（不以点击时刻为准）：
-			# fire1后combo_interval秒播fire2，点击早了会等够节奏，点击晚了立即播
-			_combo_timer = maxf(0.0, combo_interval - _combo_since_fire)
-		_log("近战: 排队 fire%d" % (_combo_stage + _combo_queue))
-	_combo_window = combo_window  # 每次点击刷新连击窗口
+	if state == State.ATTACK:
+		if _combo_stage >= 3 and _combo_window > 0.0:
+			return  # 第三击必须播完，期间点击忽略（用户定：直到动画播放结束）
+		if _combo_window > 0.0:
+			_start_melee_swing(_combo_stage + 1)
+		else:
+			_start_melee_swing(1)  # 窗口已过=重新从第一击开始
+	else:
+		_start_melee_swing(1)
 
 
-## 在 2 号轨道播一次动画（近战连击专用，缓动0）
-func _play_fire(anim: String) -> void:
+## 播放一段连击：整体动画（0号轨道，缓动0=无融合过渡），重置前冲状态
+func _start_melee_swing(stage: int) -> void:
+	var anim := "jinzhan/fire%d" % stage
 	if not sprite.has_animation(anim):
 		_log("近战动画不存在: %s（需要在 Spine 里导出）" % anim)
 		return
-	sprite.play_track(anim, false, 2, 0.0)
-	_track2_anim = anim  # 记录2号轨道当前动画
-	_combo_since_fire = 0.0  # 连击节奏计时归零（从这个动画开播时刻算起）
+	state = State.ATTACK
+	_combo_stage = stage
+	_combo_window = combo_window
+	_lunge_active = false
+	_lunge_speed = 0.0
+	if _upper_anim != "":
+		_clear_upper()
+	_base_anim = anim
+	sprite.play_track(anim, false, 0, 0.0)  # 不用 _set_base——同一动画也要能强制重播（窗口外重新 fire1）
+	_log("近战: fire%d" % stage)
+
+
+## 攻击状态：移动键无效；前冲期间恒速位移（无缓动），其余时间站住；走出平台边缘转下落
+func _state_attack() -> void:
+	velocity.x = face * _lunge_speed if _lunge_active else 0.0
+	if Input.is_action_just_pressed("fire"):
+		_melee_click()
+	if state == State.ATTACK and not is_on_floor():
+		_lunge_active = false
+		_combo_stage = 0
+		_combo_window = 0.0
+		_enter_jumping()
+
+
+## Spine 动画事件帧：近战连击的 start（开始前冲）/ end（停止前冲）
+func _on_spine_event(_sp, _as, entry, event) -> void:
+	if state != State.ATTACK or event == null:
+		return
+	if entry.get_track_index() != 0:
+		return
+	if not event.has_method("get_data") or event.get_data() == null:
+		return
+	var ev_name: String = event.get_data().get_event_name()
+	var anim := "jinzhan/fire%d" % _combo_stage
+	if ev_name == "start":
+		_lunge_active = true
+		_lunge_start_time = entry.get_track_time()
+		_lunge_speed = _lunge_distance(_combo_stage) / _lunge_duration(anim)
+		_log("前冲开始: %s 速度=%.1f 时长=%.3f 轨道时间=%.3f" % [anim, _lunge_speed, _lunge_duration(anim), _lunge_start_time])
+	elif ev_name == "end" and _lunge_active:
+		_lunge_active = false
+		_lunge_dur_cache[anim] = entry.get_track_time() - _lunge_start_time  # 记下实测时长，下次前冲速度就准了
+		_log("前冲结束: %s 实测时长=%.3f 轨道时间=%.3f" % [anim, _lunge_dur_cache[anim], entry.get_track_time()])
+
+
+## 该段连击的前冲距离（像素）
+func _lunge_distance(stage: int) -> float:
+	match stage:
+		1:
+			return melee_lunge_1
+		2:
+			return melee_lunge_2
+		3:
+			return melee_lunge_3
+	return 0.0
+
+
+## 前冲时长：优先用上次播放的实测值（start→end 真实间隔）；第一次播放没实测过用估值，
+## 播过一次就自动校准（改动画后同理，从第二次播放起恢复精确）
+func _lunge_duration(anim: String) -> float:
+	if _lunge_dur_cache.has(anim):
+		return maxf(0.03, _lunge_dur_cache[anim])
+	return 0.15
 
 
 ## 进入蓄力（近战右键长按）：原地不动，下半身 jinzhan/attack + 上半身 jinzhan/attack1 融合
@@ -954,6 +1003,17 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 			State.CHARGE:
 				# 蓄力释放的 attack2 播完才回正常（蓄力期间 base 是循环 attack，不发完成事件）
 				if anim == "jinzhan/attack2":
+					_enter_normal()
+			State.ATTACK:
+				# 只认当前段动画自己的完成事件（被连击升段替换掉的旧动画也发完成事件，不能理）
+				if anim == "jinzhan/fire%d" % _combo_stage:
+					# end 事件缺失的动画（当前 fire1 就没配）：位移持续到动画结束，
+					# 按 start→动画结束 记实测时长，下次前冲速度就准了
+					if _lunge_active:
+						_lunge_active = false
+						_lunge_dur_cache[anim] = entry.get_track_time() - _lunge_start_time
+					_combo_stage = 0
+					_combo_window = 0.0
 					_enter_normal()
 			State.ROLL:
 				# 只认 roll 自己的完成事件：在地上回正常状态；被颠飞在空中则接 jumping

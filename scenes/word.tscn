@@ -105,6 +105,9 @@ tile_set = SubResource("TileSet_wvhbo")
 
 [node name="Player" parent="." unique_id=1447746263 instance=ExtResource("2_0vacu")]
 position = Vector2(276, -355)
+melee_lunge_1 = 100.0
+melee_lunge_2 = 100.0
+melee_lunge_3 = 100.0
 gun_fire_end_mix = 0.2
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=370231582]
