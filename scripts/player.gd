@@ -27,7 +27,7 @@
 ##   每段动画事件帧start→end之间匀速前冲（无缓动），距离=melee_lunge_1/2/3（@export可调）；
 ##   前冲速度=距离÷(start→end时长)，时长用实测缓存（每局首次播放用估值0.15s，之后自动校准；fire1目前没配end事件→位移到动画结束）；
 ##   攻击中不换武器；走出平台边缘取消攻击转jumping；
-##   长按右键=蓄力：原地不动，融合jinzhan/attack+jinzhan/attack1；松开右键直接播放jinzhan/attack2，播完回正常
+##   长按右键=蓄力：原地不动，jinzhan/attack播一次→接jinzhan/attack1循环（不再融合）；松开右键播放jinzhan/attack2，播完回正常（2026-12-09 用户改）
 ## - F 钓鱼（鱼竿专用，不在滚轮里）：按F自动切鱼竿+抛竿(fishing_begin→fishing_loop循环等鱼)；
 ##   鱼上钩后长按左键拉杆(deadlock_begin→deadlock_loop1鼠标在左/loop2鼠标在右)；
 ##   鱼产生随机左右力(平滑变动)，玩家按住左键移动鼠标产生反向力抵消（鼠标距离=力大小），
@@ -719,11 +719,11 @@ func _lunge_duration(anim: String) -> float:
 	return 0.15
 
 
-## 进入蓄力（近战右键长按）：原地不动，下半身 jinzhan/attack + 上半身 jinzhan/attack1 融合
+## 进入蓄力（近战右键长按）：原地不动，jinzhan/attack 播一次，播完接 jinzhan/attack1 循环
+## （2026-12-09 用户改：不再融合 attack+attack1，attack1 由完成事件接续）
 func _enter_charge() -> void:
 	state = State.CHARGE
-	_set_base("jinzhan/attack", true)
-	_set_upper("jinzhan/attack1", true)
+	_set_base("jinzhan/attack", false)
 	_log("状态: CHARGE (蓄力)")
 
 
@@ -734,8 +734,14 @@ func _state_charge() -> void:
 		_enter_jumping()  # 蓄力时脚下塌了
 		return
 	if not Input.is_action_pressed("kick"):
-		_clear_upper()
-		_set_base("jinzhan/attack2", false)
+		if _base_anim == "jinzhan/attack2":
+			return  # 已切到 attack2，等完成事件回正常（防每帧重复触发刷屏）
+		if not sprite.has_animation("jinzhan/attack2"):
+			# attack2 还没在 Spine 里导出：提示并直接回正常，避免卡死在蓄力状态
+			_log("警告: jinzhan/attack2 动画不存在，蓄力直接结束（请在 Spine 导出该动画）")
+			_enter_normal()
+			return
+		_set_base("jinzhan/attack2", false, 0.0)  # 瞬间切换，不和起手动画平滑过渡
 		_log("蓄力释放: attack2")
 
 
@@ -1037,8 +1043,13 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 					_crouch_attacking = false
 					_set_base("jinzhan/down", true)
 			State.CHARGE:
-				# 蓄力释放的 attack2 播完才回正常（蓄力期间 base 是循环 attack，不发完成事件）
-				if anim == "jinzhan/attack2":
+				# attack 起手播完→接 attack1 循环蓄力；attack2 释放播完→回正常
+				# （attack1 是循环动画，它的完成事件不匹配任何分支，安全）
+				if anim == "jinzhan/attack":
+					# 起手没播完就松开：attack2 已接管（瞬间切换），忽略它的完成事件
+					if _base_anim != "jinzhan/attack2":
+						_set_base("jinzhan/attack1", true)
+				elif anim == "jinzhan/attack2":
 					_enter_normal()
 			State.ATTACK:
 				# 只认当前段动画自己的完成事件（被连击升段替换掉的旧动画也发完成事件，不能理）
