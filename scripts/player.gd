@@ -536,6 +536,9 @@ func _enter_kick() -> void:
 	state = State.KICK
 	# 踢腿=下半身 kick + 上身 attack 融合（attack 持续循环，不动）
 	_set_base("gongyong/kick", false)
+	# 前进中踢腿：上半身统一回站立持枪 attack（不保留跑动持枪 attack2；
+	# 站立/后退踢时上半身本就是 attack，等效不变。2026-12-09 用户定，其他不变）
+	_set_upper(sprite.current_attack_anim(), true)
 	_log("状态: KICK")
 
 
