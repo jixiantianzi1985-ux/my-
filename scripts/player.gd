@@ -220,7 +220,7 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("switch_weapon_up") or Input.is_action_just_pressed("switch_weapon_down"):
 		if state == State.FISHING:
 			_exit_fishing()
-		elif state != State.ATTACK:  # 近战挥击中不换武器（动画/前冲会乱）
+		elif not [State.ATTACK, State.ROLL, State.RUNFAST, State.JUMP_UP, State.JUMPING, State.LAND].has(state):  # 挥击/翻滚/奔跑/跳跃全程不换武器（2026-12-09）
 			sprite.switch_weapon(-1 if Input.is_action_just_pressed("switch_weapon_up") else 1)
 			_refresh_upper_on_switch()
 			_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
@@ -417,6 +417,10 @@ func _state_jumping(dir: float, delta: float) -> void:
 		velocity.x = dir * (air_forward_speed if forward else air_backward_speed)
 	else:
 		velocity.x = 0.0
+	# 近战专属：空中点击左键=跳跃攻击（融合 jumping_attack，播一次）
+	if Input.is_action_just_pressed("fire") and sprite.current_anim_group() == "jinzhan" \
+			and _base_anim != "jinzhan/jumping_attack":
+		_set_base("jumping_attack", false)
 	# 起跳瞬间地板检测有延迟，加 0.15 秒宽限，防止刚离地就误判落地
 	if is_on_floor() and air_time > 0.15:
 		_enter_land()
@@ -734,6 +738,11 @@ func _state_charge() -> void:
 		_enter_jumping()  # 蓄力时脚下塌了
 		return
 	if not Input.is_action_pressed("kick"):
+		if _base_anim == "jinzhan/attack":
+			# 起手（第一阶段）没播完就松开=取消蓄力，直接回上一个状态，不放 attack2（2026-12-09 用户改）
+			_log("蓄力取消: 起手阶段松开")
+			_enter_normal()
+			return
 		if _base_anim == "jinzhan/attack2":
 			return  # 已切到 attack2，等完成事件回正常（防每帧重复触发刷屏）
 		if not sprite.has_animation("jinzhan/attack2"):
@@ -1034,6 +1043,10 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 			State.LAND:
 				if anim.ends_with("/jumpdonwn1") or anim.ends_with("/jumpdonwn2"):
 					_enter_normal()
+			State.JUMPING:
+				# 近战空中跳跃攻击播完且还在空中→回到 jumping 滞空姿势（停最后一帧）
+				if anim == "jinzhan/jumping_attack" and not is_on_floor():
+					_set_base("jumping", false)
 			State.KICK:
 				if anim == "gongyong/kick":
 					_enter_normal()
