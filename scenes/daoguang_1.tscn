@@ -1,0 +1,65 @@
+[gd_scene format=3 uid="uid://bi3ccp2s62sp2"]
+
+[ext_resource type="Texture2D" uid="uid://c1i6gvanj1ro0" path="res://图片文件/贴图/daoguang1.png" id="1_tc7yd"]
+
+[sub_resource type="Shader" id="Shader_tc7yd"]
+code = "// NOTE: Shader automatically converted from Godot Engine 4.7.2.stable's CanvasItemMaterial.
+
+shader_type canvas_item;
+render_mode blend_mix;
+uniform int particles_anim_h_frames;
+uniform int particles_anim_v_frames;
+uniform bool particles_anim_loop;
+
+// --- 新增的发光参数 ---
+uniform float glow_intensity : hint_range(0.0, 5.0) = 1.5;
+uniform vec4 glow_color : source_color = vec4(0.3, 0.7, 1.0, 1.0);
+// ---------------------
+
+void vertex() {
+	float h_frames = float(particles_anim_h_frames);
+	float v_frames = float(particles_anim_v_frames);
+	VERTEX.xy /= vec2(h_frames, v_frames);
+	float particle_total_frames = float(particles_anim_h_frames * particles_anim_v_frames);
+	float particle_frame = floor(INSTANCE_CUSTOM.z * float(particle_total_frames));
+	if (!particles_anim_loop) {
+		particle_frame = clamp(particle_frame, 0.0, particle_total_frames - 1.0);
+	} else {
+		particle_frame = mod(particle_frame, particle_total_frames);
+	}
+	UV /= vec2(h_frames, v_frames);
+	UV += vec2(mod(particle_frame, h_frames) / h_frames, floor((particle_frame + 0.5) / h_frames) / v_frames);
+}
+
+// --- 新增的发光效果核心代码 ---
+void fragment() {
+	vec4 tex = texture(TEXTURE, UV);
+	vec4 glow = glow_color * glow_intensity * tex.a;
+	COLOR = tex + glow;
+}"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_rmhv2"]
+shader = SubResource("Shader_tc7yd")
+shader_parameter/particles_anim_h_frames = 3
+shader_parameter/particles_anim_v_frames = 3
+shader_parameter/particles_anim_loop = true
+shader_parameter/glow_intensity = 0.9270000440325
+shader_parameter/glow_color = Color(0.3, 0.7, 1, 1)
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_abi3o"]
+particle_flag_disable_z = true
+particle_flag_inherit_emitter_scale = true
+gravity = Vector3(0, 0, 0)
+anim_speed_min = 1.0
+anim_speed_max = 1.0
+
+[node name="daoguang1" type="Node2D" unique_id=1965847522]
+
+[node name="GPUParticles2D" type="GPUParticles2D" parent="." unique_id=790444153]
+material = SubResource("ShaderMaterial_rmhv2")
+scale = Vector2(0.61, 1)
+amount = 1
+texture = ExtResource("1_tc7yd")
+lifetime = 0.3
+fixed_fps = 60
+process_material = SubResource("ParticleProcessMaterial_abi3o")

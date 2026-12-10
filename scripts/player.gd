@@ -121,6 +121,8 @@ enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK, CROUCH, FISHIN
 enum FishPhase { CAST, WAIT, PULL_BEGIN, PULL, CATCH, IDLE }
 
 @onready var sprite = $SpineSprite
+## 刀光 Spine 节点（daoguang01）：近战 fire1/2/3 对应播放 attack1/2/3，跟随人物（Player 子节点）
+@onready var daoguang = get_node_or_null("DaoguangSprite")
 
 ## 投掷物场景（占位弹道，战斗闭环时扩展伤害）
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
@@ -173,6 +175,8 @@ func _ready() -> void:
 	_register_input_actions()
 	sprite.animation_completed.connect(_on_anim_completed)
 	sprite.animation_event.connect(_on_spine_event)  # 近战前冲的事件帧（start/end）
+	if daoguang != null:
+		daoguang.animation_completed.connect(_on_daoguang_completed)
 
 
 ## 注册额外输入动作（开火=左键 / 踢腿=右键 / 翻滚=Shift / 奔跑=CapsLock）
@@ -670,7 +674,42 @@ func _start_melee_swing(stage: int) -> void:
 		_clear_upper()
 	_base_anim = anim
 	sprite.play_track(anim, false, 0, 0.0)  # 不用 _set_base——同一动画也要能强制重播（窗口外重新 fire1）
+	_play_daoguang(stage)
 	_log("近战: fire%d" % stage)
+
+
+## 刀光（daoguang01）：近战第 N 段挥击时播放 attackN，动作间零缓动（2026-12-11 用户方案）
+## 节点是 Player 子节点→自动跟随人物；朝向镜像跟主精灵一致
+func _play_daoguang(stage: int) -> void:
+	if daoguang == null:
+		return
+	var danim := "attack%d" % stage
+	var found := false
+	for a in daoguang.get_skeleton().get_data().get_animations():
+		if a.get_name() == danim:
+			found = true
+			break
+	if not found:
+		_log("刀光动画不存在: %s" % danim)
+		return
+	daoguang.scale.x = sprite.scale.x  # 朝向镜像跟人物一致
+	var entry = daoguang.get_animation_state().set_animation(danim, false, 0)
+	if entry:
+		entry.set_mix_duration(0.0)  # 动作之间不要缓动
+
+
+## 刀光动画播完→清成空动画（不残留在最后一帧）
+## ⚠️ 只认 attack 开头动画的完成事件——<empty> 占位动画每帧都发完成事件，不理会（防死循环刷屏）
+func _on_daoguang_completed(_sp, _anim_state, entry) -> void:
+	if daoguang == null:
+		return
+	var anim := ""
+	if entry != null and entry.has_method("get_animation"):
+		var a = entry.get_animation()
+		if a != null:
+			anim = a.get_name()
+	if anim.begins_with("attack"):
+		daoguang.get_animation_state().set_empty_animation(0, 0.0)
 
 
 ## 攻击状态：移动键无效；前冲期间恒速位移（无缓动），其余时间站住；走出平台边缘转下落

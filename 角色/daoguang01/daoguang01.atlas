@@ -1,0 +1,10 @@
+daoguang01.png
+size:1024,512
+filter:Linear,Linear
+flat:true
+daoguang01
+bounds:2,2,427,422
+offsets:51,32,512,512
+daoguang02
+bounds:431,2,427,422
+offsets:51,32,512,512

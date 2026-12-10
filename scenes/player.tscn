@@ -3,6 +3,8 @@
 [ext_resource type="SpineSkeletonDataResource" uid="uid://cjue1data0001" path="res://角色/zhujue/zhujue/zhujue1_data.tres" id="1_data"]
 [ext_resource type="Script" uid="uid://dviu1x655m0w6" path="res://scripts/zhujue1_skin.gd" id="2_skin"]
 [ext_resource type="Script" uid="uid://dd0a5yow33hvf" path="res://scripts/player.gd" id="3_move"]
+[ext_resource type="SpineSkeletonDataResource" uid="uid://dg01data00001" path="res://角色/daoguang01/daoguang01_data.tres" id="4_dgdata"]
+[ext_resource type="Script" uid="uid://43860ur3uov3" path="res://scripts/daoguang_sprite.gd" id="5_dgscript"]
 
 [sub_resource type="CapsuleShape2D" id="CapsuleShape2D_body"]
 radius = 22.0
@@ -27,3 +29,12 @@ preview_time = 0.0
 script = ExtResource("2_skin")
 aim_smooth = 20.0
 aim_dead_zone = 140.0
+
+[node name="DaoguangSprite" type="SpineSprite" parent="." unique_id=547970214]
+skeleton_data_res = ExtResource("4_dgdata")
+update_mode = 2
+preview_skin = "Default"
+preview_animation = "-- Empty --"
+preview_frame = false
+preview_time = 0.0
+script = ExtResource("5_dgscript")

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ckyko1r21f067"
-path="res://.godot/imported/daoguang021.png-41e562bef400f17025eeeb2295d4c237.ctex"
+uid="uid://c7r7yxvgesd4i"
+path="res://.godot/imported/daoguang01.png-746551f12d4c55e0ea44ad9bcb4b7453.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://图片文件/贴图/daoguang021.png"
-dest_files=["res://.godot/imported/daoguang021.png-41e562bef400f17025eeeb2295d4c237.ctex"]
+source_file="res://角色/daoguang01/daoguang01.png"
+dest_files=["res://.godot/imported/daoguang01.png-746551f12d4c55e0ea44ad9bcb4b7453.ctex"]
 
 [params]
 

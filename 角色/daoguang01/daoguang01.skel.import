@@ -1,0 +1,14 @@
+[remap]
+
+importer="spine.skel"
+type="SpineSkeletonFileResource"
+uid="uid://dgvqntsdskh28"
+path="res://.godot/imported/daoguang01.skel-120fd2807e73e0499d88b5390add6dc8.spskel"
+
+[deps]
+
+source_file="res://角色/daoguang01/daoguang01.skel"
+dest_files=["res://.godot/imported/daoguang01.skel-120fd2807e73e0499d88b5390add6dc8.spskel"]
+
+[params]
+
