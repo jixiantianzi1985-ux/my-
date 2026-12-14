@@ -1,0 +1,16 @@
+[remap]
+
+importer="spine.atlas"
+type="SpineAtlasResource"
+uid="uid://de1fncnc16l67"
+path="res://.godot/imported/guaiwu001.atlas-5c00a6d5b3a4ef853e69b79ae45c9712.spatlas"
+
+[deps]
+
+source_file="res://角色/guaiwu/guaiwu001/guaiwu001.atlas"
+dest_files=["res://.godot/imported/guaiwu001.atlas-5c00a6d5b3a4ef853e69b79ae45c9712.spatlas"]
+
+[params]
+
+normal_map_prefix="n"
+specular_map_prefix="s"

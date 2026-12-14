@@ -1,0 +1,18 @@
+[gd_scene format=3 uid="uid://d0spfe7umkjka"]
+
+[ext_resource type="Script" path="res://scripts/bullet.gd" id="1_main"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_body"]
+size = Vector2(12, 4)
+
+[node name="Bullet" type="Area2D"]
+collision_layer = 0
+collision_mask = 3
+script = ExtResource("1_main")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("RectangleShape2D_body")
+
+[node name="Tracer" type="Polygon2D" parent="."]
+color = Color(1, 0.85, 0.35, 1)
+polygon = PackedVector2Array(-10, -1.5, 8, -1.5, 8, 1.5, -10, 1.5)

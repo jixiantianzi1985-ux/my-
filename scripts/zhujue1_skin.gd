@@ -179,6 +179,17 @@ func bone_global_pos(bone_name: String, fallback: Vector2) -> Vector2:
 	return to_global(b.local_to_world(Vector2.ZERO))
 
 
+## 取骨骼当前朝向（Godot 全局角度，弧度）：用骨骼局部 +X 方向的世界向量算角度，
+## 镜像翻转自动包含在变换里（2026-12-12 为枪口特效方向新增）
+func bone_global_rotation(bone_name: String) -> float:
+	var b = get_skeleton().find_bone(bone_name)
+	if b == null:
+		return 0.0
+	var o := to_global(b.local_to_world(Vector2.ZERO))
+	var x := to_global(b.local_to_world(Vector2(1, 0)))
+	return (x - o).angle()
+
+
 ## 在指定轨道上播放动画。mix >= 0 时覆盖融合缓动时长（0=瞬间切入）
 func play_track(anim: String, loop: bool, track: int, mix: float = -1.0) -> void:
 	var entry = get_animation_state().set_animation(anim, loop, track)

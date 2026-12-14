@@ -1,0 +1,30 @@
+[gd_scene format=3 uid="uid://blmb4dml4mqlw"]
+
+[ext_resource type="Texture2D" uid="uid://r3v37ywswaxd" path="res://图片文件/贴图/qianghuo01.png" id="1_hr5e2"]
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_wvhbo"]
+blend_mode = 1
+particles_animation = true
+particles_anim_h_frames = 2
+particles_anim_v_frames = 2
+particles_anim_loop = true
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_ifow5"]
+particle_flag_disable_z = true
+gravity = Vector3(0, 0, 0)
+anim_speed_min = 1.0
+anim_speed_max = 1.0
+
+[node name="Qianghuo01" type="Node2D" unique_id=921759046]
+
+[node name="GPUParticles2D" type="GPUParticles2D" parent="." unique_id=1033493193]
+material = SubResource("CanvasItemMaterial_wvhbo")
+position = Vector2(51.000004, 0)
+rotation = -3.1309276
+emitting = false
+amount = 1
+texture = ExtResource("1_hr5e2")
+lifetime = 0.2
+one_shot = true
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_ifow5")

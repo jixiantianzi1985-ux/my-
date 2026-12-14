@@ -11,8 +11,11 @@ radius = 22.0
 height = 140.0
 
 [node name="Player" type="CharacterBody2D" unique_id=1675623757]
+collision_layer = 4
 script = ExtResource("3_move")
 cd_shouqiang = 0.2
+melee_box_width = 200.0
+melee_box_offset = 180.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=660588529]
 position = Vector2(0, -133)

@@ -1,0 +1,14 @@
+[remap]
+
+importer="spine.skel"
+type="SpineSkeletonFileResource"
+uid="uid://btgraum0454sp"
+path="res://.godot/imported/guaiwu001.skel-03499df240ade204321a8f59d862d96a.spskel"
+
+[deps]
+
+source_file="res://角色/guaiwu/guaiwu001/guaiwu001.skel"
+dest_files=["res://.godot/imported/guaiwu001.skel-03499df240ade204321a8f59d862d96a.spskel"]
+
+[params]
+

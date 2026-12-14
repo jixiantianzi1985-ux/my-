@@ -10,11 +10,15 @@ var velocity := Vector2.ZERO
 var grav: float = ProjectSettings.get_setting("physics/2d/default_gravity")
 var _ignore: PhysicsBody2D = null
 var _life := 5.0  # 超时消失（秒）——销毁逻辑之一
+var weapon_id := "touzhi"
+var damage := 30
 
-func setup(pos: Vector2, vel: Vector2, ignore: PhysicsBody2D) -> void:
+func setup(pos: Vector2, vel: Vector2, ignore: PhysicsBody2D, wid: String = "touzhi", dmg: int = 30) -> void:
 	global_position = pos
 	velocity = vel
 	_ignore = ignore
+	weapon_id = wid
+	damage = dmg
 	rotation = vel.angle() + PI  # 出手瞬间枪尖即朝向飞行方向
 
 func _ready() -> void:
@@ -54,7 +58,10 @@ func _physics_process(delta: float) -> void:
 		queue_free()  # 销毁：超时消失
 
 func _on_body_entered(body: Node) -> void:
-	if body == _ignore:
+	if body == _ignore or body.is_in_group("player"):
 		return  # 出手瞬间和玩家重叠，忽略自己
-	# TODO: 命中伤害/掉落物，战斗闭环时接入
+	if body.is_in_group("monster"):
+		# 命中怪物：击退方向参考=投掷者位置（2026-12-14 战斗闭环）
+		var src_x: float = _ignore.global_position.x if _ignore != null else global_position.x
+		body.take_hit(weapon_id, damage, src_x)
 	queue_free()  # 销毁：命中消失

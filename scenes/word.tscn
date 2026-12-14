@@ -5,6 +5,7 @@
 [ext_resource type="Script" uid="uid://bhexx6mj1xv3q" path="res://addons/phantom_camera/scripts/phantom_camera/phantom_camera_2d.gd" id="3_pcam"]
 [ext_resource type="Script" uid="uid://bd046eokvcnu2" path="res://addons/phantom_camera/scripts/phantom_camera_host/phantom_camera_host.gd" id="4_host"]
 [ext_resource type="Script" uid="uid://8umksf8e80fw" path="res://addons/phantom_camera/scripts/resources/tween_resource.gd" id="5_xtira"]
+[ext_resource type="PackedScene" uid="uid://guaiwu001scn01" path="res://scenes/guaiwu001.tscn" id="6_gw"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_8scke"]
 texture = ExtResource("1_ve73v")
@@ -109,6 +110,7 @@ melee_lunge_1 = 100.0
 melee_lunge_2 = 100.0
 melee_lunge_3 = 100.0
 gun_fire_end_mix = 0.2
+qianghuo_lifetime = 1.0
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=370231582]
 physics_interpolation_mode = 1
@@ -139,3 +141,6 @@ limit_left = -8192
 limit_top = -800
 limit_right = 14336
 limit_bottom = 3840
+
+[node name="Guaiwu001" parent="." instance=ExtResource("6_gw")]
+position = Vector2(750, -355)

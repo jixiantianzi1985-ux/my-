@@ -1,0 +1,10 @@
+[gd_resource type="SpineSkeletonDataResource" format=3 uid="uid://claews83og26k"]
+
+[ext_resource type="SpineAtlasResource" uid="uid://de1fncnc16l67" path="res://角色/guaiwu/guaiwu001/guaiwu001.atlas" id="1_atlas"]
+[ext_resource type="SpineSkeletonFileResource" uid="uid://btgraum0454sp" path="res://角色/guaiwu/guaiwu001/guaiwu001.skel" id="2_skel"]
+
+[resource]
+atlas_res = ExtResource("1_atlas")
+skeleton_file_res = ExtResource("2_skel")
+default_mix = 0.15
+resource_name = "guaiwu001_data"

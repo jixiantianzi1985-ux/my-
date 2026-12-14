@@ -1,0 +1,32 @@
+[gd_scene format=3 uid="uid://dyab8smolsrtg"]
+
+[ext_resource type="SpineSkeletonDataResource" uid="uid://claews83og26k" path="res://角色/guaiwu/guaiwu001/guaiwu001_data.tres" id="1_data"]
+[ext_resource type="Script" uid="uid://c7n7yluds04jd" path="res://scripts/guaiwu001.gd" id="2_main"]
+
+[sub_resource type="CapsuleShape2D" id="CapsuleShape2D_body"]
+radius = 20.0
+height = 100.0
+
+[node name="Guaiwu001" type="CharacterBody2D" unique_id=1796339341]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("2_main")
+move_speed = 450.0
+max_hp = 11100
+notice_range = 620.0
+knockback_jinzhan = 400.0
+knockback_kick = 800.0
+knockback_laifu = 800.0
+knockback_juji = 1000.0
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=55134013]
+position = Vector2(0, -112.46)
+scale = Vector2(1.91, 2.16)
+shape = SubResource("CapsuleShape2D_body")
+
+[node name="SpineSprite" type="SpineSprite" parent="." unique_id=555635604]
+skeleton_data_res = ExtResource("1_data")
+preview_skin = "Default"
+preview_animation = "-- Empty --"
+preview_frame = false
+preview_time = 0.0

@@ -54,6 +54,17 @@ extends CharacterBody2D
 @export var land_anim_threshold := 1.0
 ## 翻滚速度（像素/秒）
 @export var roll_speed := 900.0
+## 翻滚无敌时间（秒，2026-12-14 用户要求：动作游戏标准躲避无敌帧）
+@export var roll_invincible_time := 0.4
+## ============ 玩家生命（2026-12-14）============
+@export var max_hp := 100
+## 受击击退初速度/摩擦（像素/秒；朝远离攻击者方向）
+@export var hurt_knockback := 220.0
+@export var hurt_friction := 700.0
+## 受击后无敌时间（秒，期间闪烁提示）
+@export var hurt_invincible_time := 1.0
+## 左上角血量占位显示（正式UI以后换）
+@export var debug_hp_ui := true
 ## 快速奔跑速度（像素/秒）
 @export var fast_speed := 700.0
 ## 奔跑换方向宽限（秒）：方向键全松开的时长超过它才退出奔跑；换方向那几帧的空档不会打断奔跑
@@ -83,6 +94,23 @@ extends CharacterBody2D
 @export var cd_shouqiang := 0.25
 @export var cd_touzhi := 0.8
 @export var cd_yugan := 0.5
+## ============ 武器伤害（2026-12-14 战斗闭环，都可在检查器调）============
+@export var dmg_shouqiang := 8
+@export var dmg_jiqiang := 5
+@export var dmg_juji := 45
+@export var dmg_laifu := 25
+@export var dmg_jinzhan := 12   # 近战每段命中的伤害
+@export var dmg_touzhi := 30    # 投掷物命中伤害
+@export var dmg_kick := 15      # 踢腿命中伤害（命中播怪物hit2）
+## 近战挥砍判定框尺寸/位置（像素，2026-12-14 用户要求扩大2.5倍：70/60→175/150）
+@export var melee_box_width := 175.0
+@export var melee_box_offset := 150.0
+## 踢腿判定框尺寸/位置（比近战大，2026-12-14 用户要求）：宽度和身前偏移（像素）
+@export var kick_box_width := 110.0
+@export var kick_box_offset := 75.0
+## 子弹飞行速度（像素/秒，直线弹道）
+## 子弹飞行速度（像素/秒）。⚠️ 别超过约2400：子弹是逐帧瞬移，速度太快会一帧穿过怪物身体（打不中）
+@export var bullet_speed := 2400.0
 ## ============ 钓鱼参数（都可在检查器调）============
 ## 抛竿后鱼上钩的最短/最长等待（秒，随机）——以后接提示小特效
 @export var fish_bite_min := 2.0
@@ -112,10 +140,17 @@ extends CharacterBody2D
 const COMBO_MIN_INTERVAL := 0.25
 ## 长枪（冲锋枪/狙击枪/来福枪）开火动画播完→回到持枪动作的过渡时间（秒，0=瞬间切换）
 @export var gun_fire_end_mix := 0.12
+## ============ 枪口火光（冲锋枪专用，2026-12-12）============
+## 火光每次开火的显示时长（秒）：连发时每发重置，所以按住左键火光连续
+@export var qianghuo_lifetime := 0.25
+## 火光方向修正（度）：特效贴图朝向和 point_attack 骨骼方向不一致时调这个（+逆时针/-顺时针）
+@export var qianghuo_rot_offset := 0.0
+## 子弹方向修正（度）：子弹飞行方向和 point_attack 骨骼方向不一致时调这个（+逆时针/-顺时针）
+@export var bullet_rot_offset := 0.0
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := true
 
-enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK, CROUCH, FISHING, CHARGE, ATTACK }
+enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK, CROUCH, FISHING, CHARGE, ATTACK, HURT, DEAD }
 
 ## 钓鱼子阶段：抛竿→等鱼→拉杆起手→拉扯→收鱼→鱼护待机
 enum FishPhase { CAST, WAIT, PULL_BEGIN, PULL, CATCH, IDLE }
@@ -124,8 +159,29 @@ enum FishPhase { CAST, WAIT, PULL_BEGIN, PULL, CATCH, IDLE }
 ## 刀光 Spine 节点（daoguang01）：近战 fire1/2/3 对应播放 attack1/2/3，跟随人物（Player 子节点）
 @onready var daoguang = get_node_or_null("DaoguangSprite")
 
+## 枪口火光实例（_ready 里生成，Player 子节点）与剩余显示时间
+var _qh_fx: Node2D = null
+var _qh_left := 0.0
+var _qh_hide_left := 0.0  # 停止发射后等粒子消散的倒计时（取所有粒子最长 lifetime）
+var _invincible_left := 0.0  # 无敌剩余时间（翻滚时充值，2026-12-14）
+var hp := 0                  # 当前生命值（_ready 里=max_hp）
+var _hp_label: Label = null  # 血量占位显示（debug_hp_ui）
+
+## 近战命中判定（2026-12-14 战斗闭环）：代码创建的 Area2D，前冲事件帧（start→end）期间开启
+## 挥击瞬间的刀锋范围=攻击判定；每段挥击每只怪只命中一次
+var _melee_box: Area2D = null
+var _melee_box_shape: RectangleShape2D = null  # 判定框形状（踢腿时加宽，近战恢复默认）
+var _melee_box_offset := 60.0   # 判定框身前偏移（踢腿=kick_box_offset，近战=60）
+var _melee_hit_ids: Array = []  # 本段挥击已命中的怪物 instance_id
+var _melee_box_weapon := "jinzhan"  # 当前判定框的武器类型（jinzhan=近战挥砍 / kick=踢腿，2026-12-14）
+var _melee_box_damage := 12
+
 ## 投掷物场景（占位弹道，战斗闭环时扩展伤害）
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
+const BULLET_SCENE := preload("res://scenes/bullet.tscn")  # 枪械子弹（2026-12-14）
+
+## 枪口火光特效场景（冲锋枪开火用，2026-12-12 用户自制）
+const QIANGHUO_SCENE := preload("res://scenes/qianghuo01.tscn")
 
 ## 钓鱼辅助UI脚本（力度条+上钩提示）
 const FISHING_UI_SCRIPT := preload("res://scripts/fishing_ui.gd")
@@ -138,7 +194,9 @@ var roll_dir := 1              # 翻滚方向（进入翻滚时锁定）
 var air_time := 0.0            # 滞空时间（决定落地用哪个动画）
 var _runfast_no_dir := 0.0     # 奔跑中方向键全松开的累计时长（超过宽限才退出奔跑）
 var _base_anim := ""           # 0 号轨道当前动画（避免每帧重播）
+var _base_loop := true         # 0 号轨道当前动画是否循环（受击期间补待机用，2026-12-14）
 var _upper_anim := ""          # 1 号轨道当前动画
+var _hurt_anim := ""           # 受击时 1 号轨道播的武器组 hit 动画（完成事件核名用，2026-12-14）
 var _fire_playing := false     # 开火动画正在播放中（连发武器用它判断何时补下一发）
 var _dragging := false         # 投掷拖拽中（按住左键）
 var _throw_line: Line2D = null    # 弹道预览虚线（拖拽中显示）
@@ -172,11 +230,21 @@ var _crouch_attacking := false    # 近战下蹲攻击播放中（播完前点�
 
 func _ready() -> void:
 	floor_snap_length = floor_snap  # 贴地吸附：防高速滚过瓦片凹凸被颠飞（默认仅 1px）
+	add_to_group("player")  # 怪物/系统靠这个组找到玩家（2026-12-14）
+	collision_mask = 3  # 平时撞世界(层1)+怪物(层2)；翻滚时 _physics_process 会改成 1 穿怪（2026-12-14）
+	hp = max_hp
+	_create_hp_ui()
+	_create_melee_hitbox()
 	_register_input_actions()
 	sprite.animation_completed.connect(_on_anim_completed)
 	sprite.animation_event.connect(_on_spine_event)  # 近战前冲的事件帧（start/end）
 	if daoguang != null:
 		daoguang.animation_completed.connect(_on_daoguang_completed)
+	# 枪口火光：常驻实例（不每发建/删），初始隐藏，开火时播放（2026-12-12）
+	_qh_fx = QIANGHUO_SCENE.instantiate()
+	_qh_fx.visible = false
+	add_child(_qh_fx)
+	_set_qh_emitting(false)
 
 
 ## 注册额外输入动作（开火=左键 / 踢腿=右键 / 翻滚=Shift / 奔跑=CapsLock）
@@ -220,11 +288,23 @@ func _add_move_action(action: String, keycodes: Array[Key]) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# 碰撞层维护（2026-12-14）：翻滚时只撞世界（mask=1，穿过怪物身体）；平时撞世界+怪物（mask=3）
+	# 分层：世界=第1层，怪物=第2层，玩家=第3层（player.tscn layer=4）；怪物 mask=1 只撞世界不撞玩家，
+	# 否则怪物的物理挤出会把重叠的玩家推开（用户实测"穿怪变成挤走怪物"，根因）
+	var want_mask: int = 1 if state == State.ROLL else 3
+	if collision_mask != want_mask:
+		collision_mask = want_mask
+	if _invincible_left > 0.0:
+		_invincible_left -= delta
+	# 无敌期间半透明闪烁（占位表现：翻滚无敌+受击后无敌都有，2026-12-14）
+	if state != State.DEAD:
+		sprite.modulate.a = 0.35 + 0.65 * absf(sin(Time.get_ticks_msec() * 0.025)) if _invincible_left > 0.0 else 1.0
+	_update_melee_hitbox()  # 近战判定框跟随朝向（2026-12-14）
 	# 武器切换：滚轮上=上一把，滚轮下=下一把（钓鱼中滚轮=收竿退出）
 	if Input.is_action_just_pressed("switch_weapon_up") or Input.is_action_just_pressed("switch_weapon_down"):
 		if state == State.FISHING:
 			_exit_fishing()
-		elif not [State.ATTACK, State.ROLL, State.RUNFAST, State.JUMP_UP, State.JUMPING, State.LAND].has(state):  # 挥击/翻滚/奔跑/跳跃全程不换武器（2026-12-09）
+		elif not [State.ATTACK, State.ROLL, State.RUNFAST, State.JUMP_UP, State.JUMPING, State.LAND, State.HURT, State.DEAD].has(state):  # 挥击/翻滚/奔跑/跳跃/受击/死亡不换武器
 			sprite.switch_weapon(-1 if Input.is_action_just_pressed("switch_weapon_up") else 1)
 			_refresh_upper_on_switch()
 			_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
@@ -265,7 +345,7 @@ func _physics_process(delta: float) -> void:
 	# 鱼塘只有一个方向，不需要翻转，2026-12-06 用户定）；
 	# 拖拽投掷期间朝向=鼠标方向（和其他武器同一逻辑，2026-12-06 用户定）；
 	# 出手后锁定朝向 throw_face_hold 秒，防止松手瞬间跟随鼠标翻转（看着像向后扔）
-	if state != State.ROLL and state != State.RUNFAST and state != State.FISHING and state != State.ATTACK:
+	if state != State.ROLL and state != State.RUNFAST and state != State.FISHING and state != State.ATTACK and state != State.HURT and state != State.DEAD:
 		if _dragging:
 			# 拖拽期间朝向=鼠标方向（和其他武器同一逻辑：鼠标在左朝左、在右朝右）
 			var drag_mx: float = get_global_mouse_position().x - global_position.x
@@ -314,6 +394,9 @@ func _physics_process(delta: float) -> void:
 			_state_charge()
 		State.ATTACK:
 			_state_attack()
+		State.HURT, State.DEAD:
+			# 受击硬直/死亡：击退按摩擦衰减，无操控（2026-12-14）
+			velocity.x = move_toward(velocity.x, 0.0, hurt_friction * delta)
 
 	move_and_slide()
 
@@ -345,6 +428,31 @@ func _physics_process(delta: float) -> void:
 			sprite.set_aim_target(get_global_mouse_position())
 	else:
 		sprite.disable_aim()
+
+	# 枪口火光：显示期间每帧跟随 point_attack 骨骼（位置+方向+镜像），倒计时结束隐藏（2026-12-12）
+	if _qh_fx != null and _qh_fx.visible:
+		var qh_pos: Vector2 = sprite.bone_global_pos("point_attack", _qh_fx.global_position)
+		var qh_ang: float = sprite.bone_global_rotation("point_attack") + deg_to_rad(qianghuo_rot_offset)
+		# 手动组基向量：x轴=骨骼方向；人物镜像时y轴取反（镜像分量——纯旋转表达不了镜像，
+		# 枪口上下侧的偏移/不对称细节才正确）。⚠️不能用 scaled()：它连平移分量一起缩放，位置会飞掉
+		var qh_x := Vector2(cos(qh_ang), sin(qh_ang))
+		var qh_y := Vector2(-sin(qh_ang), cos(qh_ang))
+		if sprite.scale.x < 0.0:
+			qh_y = -qh_y
+		_qh_fx.global_transform = Transform2D(qh_x, qh_y, qh_pos)
+		if _qh_left > 0.0:
+			_qh_left -= delta
+			if _qh_left <= 0.0:
+				# 只停发射不隐藏：等粒子各自活完生命周期、自然消散后再隐藏（2026-12-13 用户要求）
+				_set_qh_emitting(false)
+				_qh_hide_left = 0.0
+				for child in _qh_fx.get_children():
+					if child is GPUParticles2D:
+						_qh_hide_left = maxf(_qh_hide_left, child.lifetime)
+		elif _qh_hide_left > 0.0:
+			_qh_hide_left -= delta
+			if _qh_hide_left <= 0.0:
+				_qh_fx.visible = false
 
 
 ## ============ 各状态逻辑 ============
@@ -425,6 +533,7 @@ func _state_jumping(dir: float, delta: float) -> void:
 	if Input.is_action_just_pressed("fire") and sprite.current_anim_group() == "jinzhan" \
 			and _base_anim != "jinzhan/jumping_attack":
 		_set_base("jumping_attack", false)
+		_melee_hitbox_on()  # 跳跃攻击判定开（2026-12-14）
 	# 起跳瞬间地板检测有延迟，加 0.15 秒宽限，防止刚离地就误判落地
 	if is_on_floor() and air_time > 0.15:
 		_enter_land()
@@ -471,6 +580,7 @@ func _state_runfast(dir: float, delta: float) -> void:
 ## ============ 状态进入 ============
 
 func _enter_normal() -> void:
+	_melee_hitbox_off()  # 回正常状态兜底关近战判定（落地打断跳跃攻击等情况，2026-12-14）
 	state = State.NORMAL
 	# 近战武器待机直接播放，不融合上半身（2026-12-07 用户定）
 	if sprite.current_weapon_id() == "jinzhan":
@@ -521,11 +631,88 @@ func _enter_land() -> void:
 func _enter_roll(dir: float) -> void:
 	state = State.ROLL
 	air_time = 0.0  # 清零旧值：翻滚期间的空中时间从这里开始重新累计
+	_invincible_left = roll_invincible_time  # 翻滚无敌帧（2026-12-14）
 	# 翻滚方向=当前移动方向；站着没动就用朝向
 	roll_dir = int(sign(dir)) if dir != 0 else face
 	_clear_upper()
 	_set_base("roll", false)
-	_log("状态: ROLL (方向 %d)" % roll_dir)
+	_log("状态: ROLL (方向 %d, 无敌 %.2fs)" % [roll_dir, roll_invincible_time])
+
+
+## 无敌状态查询（怪物攻击/伤害判定接进来时调用，2026-12-14）
+func is_invincible() -> bool:
+	return _invincible_left > 0.0
+
+
+## 受击入口（怪物攻击调用，2026-12-14）：翻滚无敌/受击后无敌期间免疫
+## source_x=攻击者世界x（击退方向=远离攻击者；不传则朝背后飞）
+func take_damage(damage: int, source_x: Variant = null) -> void:
+	if state == State.DEAD or is_invincible():
+		return
+	hp -= damage
+	_invincible_left = hurt_invincible_time  # 受击后短暂无敌（闪烁提示）
+	var push := -float(face)
+	if source_x != null:
+		push = signf(global_position.x - float(source_x))
+		if push == 0.0:
+			push = -float(face)
+	_log("受击! damage=%d hp=%d/%d" % [damage, hp, max_hp])
+	_update_hp_ui()
+	if hp <= 0:
+		_enter_dead()
+		return
+	_cancel_drag()
+	velocity.x = push * hurt_knockback
+	_enter_hurt()
+
+
+func is_dead() -> bool:
+	return state == State.DEAD
+
+
+func _enter_hurt() -> void:
+	state = State.HURT
+	_melee_hitbox_off()
+	# 受击=基础动作（当前操作状态）不断 + 武器组 hit 叠 1 号轨道融合（2026-12-14 用户定）：
+	# 长枪=changqiang/hit、短枪=duanqiang/hit、近战=jinzhan/hit、投掷=touzhi/hit
+	var hit: String = sprite.current_anim_group() + "/hit"
+	if not sprite.has_animation(hit):
+		hit = "gongyong/hit"  # 没有对应 hit 动画的武器（如鱼竿）兜底
+	_hurt_anim = hit
+	# 强制重播（同 _base_anim 的坑：同名跳过会等不到完成事件、永久卡受击）
+	_upper_anim = ""
+	_set_upper(hit, false)
+	_log("状态: HURT (%s)" % hit)
+
+
+func _enter_dead() -> void:
+	state = State.DEAD
+	velocity = Vector2.ZERO
+	_melee_hitbox_off()
+	_cancel_drag()
+	_clear_upper()
+	_base_anim = ""  # 同 _enter_hurt：强制重播，防止同名校验跳过
+	_set_base("gongyong/die", false)
+	_log("状态: DEAD")
+
+
+## ============ 血量占位显示（左上角文字，正式UI以后换）============
+func _create_hp_ui() -> void:
+	if not debug_hp_ui:
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	_hp_label = Label.new()
+	_hp_label.position = Vector2(20, 14)
+	_hp_label.add_theme_font_size_override("font_size", 28)
+	layer.add_child(_hp_label)
+	add_child(layer)
+	_update_hp_ui()
+
+
+func _update_hp_ui() -> void:
+	if _hp_label != null:
+		_hp_label.text = "HP: %d / %d" % [hp, max_hp]
 
 
 func _enter_runfast() -> void:
@@ -543,6 +730,7 @@ func _enter_kick() -> void:
 	# 前进中踢腿：上半身统一回站立持枪 attack（不保留跑动持枪 attack2；
 	# 站立/后退踢时上半身本就是 attack，等效不变。2026-12-09 用户定，其他不变）
 	_set_upper(sprite.current_attack_anim(), true)
+	_melee_hitbox_off()  # 判定由 kick 动画事件帧 start/end 开关（2026-12-14 用户定）；这里兜底关上一次的
 	_log("状态: KICK")
 
 
@@ -599,6 +787,7 @@ func _crouch_melee_attack() -> void:
 	_base_anim = "jinzhan/down_attack"
 	_crouch_attacking = true
 	sprite.play_track("jinzhan/down_attack", false, 0, 0.0)
+	_melee_hitbox_on()  # 下蹲攻击判定开（2026-12-14）
 	_log("近战: 下蹲攻击")
 
 
@@ -615,7 +804,115 @@ func _fire() -> void:
 	_track2_anim = anim  # 记录2号轨道当前动画
 	_fire_playing = true  # 标记开火动画播放中；播完回调里清零（连发武器靠它补下一发）
 	_fire_cd_left = _weapon_cd()  # 开火成功才重置CD；CD期间无法再次开火
+	# 冲锋枪专用枪口火光（2026-12-12）：节奏跟开火CD走（每发一次），不用单独CD
+	if sprite.current_weapon_id() == "jiqiang":
+		_play_qianghuo()
+	_spawn_bullet()
 	_log("开火! (%s)" % anim)
+
+
+## 枪械子弹生成（2026-12-14 战斗闭环）：出生=point_attack 骨骼位置；
+## 方向=point_attack 骨骼方向（2026-12-14 用户定：骨骼朝向已在 Spine 里对准枪管，
+## 和枪口火光同一读法 bone_global_rotation；有偏差就调 bullet_rot_offset）。
+## 近战/投掷/鱼竿不生成子弹
+func _spawn_bullet() -> void:
+	var wid: String = sprite.current_weapon_id()
+	if wid not in ["shouqiang", "jiqiang", "juji", "laifu"]:
+		return
+	var pos: Vector2 = sprite.bone_global_pos("point_attack", global_position + Vector2(50 * face, -90))
+	var ang: float = sprite.bone_global_rotation("point_attack") + deg_to_rad(bullet_rot_offset)
+	var b = BULLET_SCENE.instantiate()
+	get_parent().add_child(b)
+	b.setup(pos, ang, bullet_speed, wid, _weapon_damage(wid), global_position.x, self)
+
+
+## 当前武器的单发伤害（读 dmg_xxx 参数）
+func _weapon_damage(wid: String) -> int:
+	match wid:
+		"shouqiang": return dmg_shouqiang
+		"jiqiang": return dmg_jiqiang
+		"juji": return dmg_juji
+		"laifu": return dmg_laifu
+		"jinzhan": return dmg_jinzhan
+		"touzhi": return dmg_touzhi
+	return 10
+
+
+## ============ 近战命中判定（2026-12-14）============
+
+## 创建近战判定框：身前 60 像素、70×110 的矩形（跟随朝向镜像），默认关闭
+func _create_melee_hitbox() -> void:
+	_melee_box = Area2D.new()
+	_melee_box.name = "MeleeHitbox"
+	var shape := CollisionShape2D.new()
+	_melee_box_shape = RectangleShape2D.new()
+	_melee_box_shape.size = Vector2(70, 110)
+	shape.shape = _melee_box_shape
+	shape.position = Vector2(0, -90)  # 对准躯干高度
+	_melee_box.add_child(shape)
+	_melee_box.monitoring = false
+	_melee_box.collision_layer = 0
+	_melee_box.collision_mask = 2  # 只检测怪物层（第2层），不碰世界（2026-12-14）
+	_melee_box.body_entered.connect(_on_melee_box_hit)
+	add_child(_melee_box)
+
+
+## 每帧让判定框跟在身前（朝向镜像）；在近战事件帧 start→end 期间才开启
+func _update_melee_hitbox() -> void:
+	if _melee_box == null:
+		return
+	_melee_box.position.x = _melee_box_offset * face
+
+
+func _melee_hitbox_on(weapon: String = "jinzhan", damage: int = -1) -> void:
+	_melee_hit_ids.clear()
+	_melee_box_weapon = weapon
+	_melee_box_damage = damage if damage >= 0 else dmg_jinzhan
+	# 判定框尺寸按武器切换（2026-12-14）：踢腿=kick_box，近战=melee_box
+	if _melee_box_shape != null:
+		if weapon == "kick":
+			_melee_box_shape.size.x = kick_box_width
+			_melee_box_offset = kick_box_offset
+		else:
+			_melee_box_shape.size.x = melee_box_width
+			_melee_box_offset = melee_box_offset
+	if _melee_box != null:
+		_melee_box.set_deferred("monitoring", true)  # 物理回调里不能直接改，延迟到物理帧结束
+
+
+func _melee_hitbox_off() -> void:
+	if _melee_box != null:
+		_melee_box.set_deferred("monitoring", false)
+
+
+func _on_melee_box_hit(body: Node) -> void:
+	if not body.is_in_group("monster"):
+		return
+	var id: int = body.get_instance_id()
+	if id in _melee_hit_ids:
+		return  # 本段挥击已经命中过这只
+	_melee_hit_ids.append(id)
+	body.take_hit(_melee_box_weapon, _melee_box_damage, global_position.x)
+
+
+## 枪口火光：显示+重播粒子+重置倒计时；位置方向在 _physics_process 里每帧跟 point_attack 骨骼
+func _play_qianghuo() -> void:
+	if _qh_fx == null:
+		return
+	_qh_fx.visible = true
+	_qh_left = qianghuo_lifetime
+	for child in _qh_fx.get_children():
+		if child is GPUParticles2D:
+			child.restart()
+
+
+## 枪口火光：统一开关特效场景里所有粒子节点（特效可能不止一个粒子，如 GPUParticles2D2 烟雾，2026-12-13）
+func _set_qh_emitting(on: bool) -> void:
+	if _qh_fx == null:
+		return
+	for child in _qh_fx.get_children():
+		if child is GPUParticles2D:
+			child.emitting = on
 
 
 ## 当前武器的开火CD（秒）：读 cd_xxx 参数，每把独立可调
@@ -670,6 +967,7 @@ func _start_melee_swing(stage: int) -> void:
 	_combo_since_swing = 0.0
 	_lunge_active = false
 	_lunge_speed = 0.0
+	_melee_hitbox_off()  # 上次挥击的判定兜底关闭（事件帧 start 会重新开）
 	if _upper_anim != "":
 		_clear_upper()
 	_base_anim = anim
@@ -693,6 +991,7 @@ func _play_daoguang(stage: int) -> void:
 		_log("刀光动画不存在: %s" % danim)
 		return
 	daoguang.scale.x = sprite.scale.x  # 朝向镜像跟人物一致
+	daoguang.visible = true  # 播放时才显示（平时隐藏，等效"不用时销毁"）
 	var entry = daoguang.get_animation_state().set_animation(danim, false, 0)
 	if entry:
 		entry.set_mix_duration(0.0)  # 动作之间不要缓动
@@ -710,6 +1009,7 @@ func _on_daoguang_completed(_sp, _anim_state, entry) -> void:
 			anim = a.get_name()
 	if anim.begins_with("attack"):
 		daoguang.get_animation_state().set_empty_animation(0, 0.0)
+		daoguang.visible = false  # 播完隐藏（防止 setup pose 有可见贴图时残留在人物身上）
 
 
 ## 攻击状态：移动键无效；前冲期间恒速位移（无缓动），其余时间站住；走出平台边缘转下落
@@ -726,22 +1026,35 @@ func _state_attack() -> void:
 
 ## Spine 动画事件帧：近战连击的 start（开始前冲）/ end（停止前冲）
 func _on_spine_event(_sp, _as, entry, event) -> void:
-	if state != State.ATTACK or event == null:
+	if event == null:
 		return
 	if entry.get_track_index() != 0:
 		return
 	if not event.has_method("get_data") or event.get_data() == null:
 		return
 	var ev_name: String = event.get_data().get_event_name()
+	# 踢腿：命中窗口和 kick 动画事件帧同步——start=怪物受击帧才开判定，end 关（2026-12-14 用户定）
+	if state == State.KICK:
+		if ev_name == "start":
+			_melee_hitbox_on("kick", dmg_kick)
+			_log("踢腿判定开")
+		elif ev_name == "end":
+			_melee_hitbox_off()
+			_log("踢腿判定关")
+		return
+	if state != State.ATTACK:
+		return
 	var anim := "jinzhan/fire%d" % _combo_stage
 	if ev_name == "start":
 		_lunge_active = true
 		_lunge_start_time = entry.get_track_time()
 		_lunge_speed = _lunge_distance(_combo_stage) / _lunge_duration(anim)
+		_melee_hitbox_on()  # 挥击判定开（2026-12-14）
 		_log("前冲开始: %s 速度=%.1f 时长=%.3f 轨道时间=%.3f" % [anim, _lunge_speed, _lunge_duration(anim), _lunge_start_time])
 	elif ev_name == "end" and _lunge_active:
 		_lunge_active = false
 		_lunge_dur_cache[anim] = entry.get_track_time() - _lunge_start_time  # 记下实测时长，下次前冲速度就准了
+		_melee_hitbox_off()  # 挥击判定关（2026-12-14）
 		_log("前冲结束: %s 实测时长=%.3f 轨道时间=%.3f" % [anim, _lunge_dur_cache[anim], entry.get_track_time()])
 
 
@@ -1031,7 +1344,7 @@ func _throw_origin() -> Vector2:
 func _spawn_projectile(vel: Vector2) -> void:
 	var p = PROJECTILE_SCENE.instantiate()
 	get_parent().add_child(p)
-	p.setup(_throw_origin(), vel, self)
+	p.setup(_throw_origin(), vel, self, "touzhi", dmg_touzhi)  # 命中怪物→take_hit（2026-12-14）
 
 
 ## ============ 轨道工具 ============
@@ -1044,6 +1357,7 @@ func _set_base(anim: String, loop: bool, mix: float = -1.0) -> void:
 	if _base_anim == anim:
 		return
 	_base_anim = anim
+	_base_loop = loop
 	if sprite.has_animation(anim):
 		sprite.play_track(anim, loop, 0, mix)
 
@@ -1070,12 +1384,20 @@ func _clear_upper() -> void:
 ## 淡出时的完成事件会被误当成"翻滚播完"，把动作提前打断（2026-12-05 自动测试实锤的坑）
 func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 	var track: int = entry.get_track_index()
+	var anim := ""
+	if entry.has_method("get_animation"):
+		var a = entry.get_animation()
+		if a != null:
+			anim = a.get_name()
+	if track == 1:
+		# 受击融合动画（1 号轨道武器组 hit）播完：在地上回正常，在空中接滞空（2026-12-14）
+		if state == State.HURT and anim == _hurt_anim:
+			if is_on_floor():
+				_enter_normal()
+			else:
+				_enter_jumping()
+		return
 	if track == 0:
-		var anim := ""
-		if entry.has_method("get_animation"):
-			var a = entry.get_animation()
-			if a != null:
-				anim = a.get_name()
 		match state:
 			State.JUMP_UP:
 				# 蓄力动画播完，这一刻才真正起跳
@@ -1088,6 +1410,7 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 			State.JUMPING:
 				# 近战空中跳跃攻击播完且还在空中→回到 jumping 滞空姿势（停最后一帧）
 				if anim == "jinzhan/jumping_attack" and not is_on_floor():
+					_melee_hitbox_off()  # 跳跃攻击判定关（2026-12-14）
 					_set_base("jumping", false)
 			State.KICK:
 				if anim == "gongyong/kick":
@@ -1096,7 +1419,13 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 				# 近战下蹲攻击播完回下蹲姿势（jinzhan/down 是循环动画，不发完成事件）
 				if anim == "jinzhan/down_attack":
 					_crouch_attacking = false
+					_melee_hitbox_off()  # 下蹲攻击判定关（2026-12-14）
 					_set_base("jinzhan/down", true)
+			State.HURT:
+				# 受击融合期间基础动作一直播；若基础是非循环动作（踢腿/跳起等）播完了：
+				# 在地上补待机循环垫底（避免定格），在空中不管（jumping 本来就停最后一帧）
+				if anim == _base_anim and not _base_loop and is_on_floor():
+					_set_base(sprite.current_idle_anim(), true)
 			State.CHARGE:
 				# attack 起手播完→接 attack1 循环蓄力；attack2 释放播完→回正常
 				# （attack1 是循环动画，它的完成事件不匹配任何分支，安全）
