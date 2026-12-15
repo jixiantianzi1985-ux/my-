@@ -1,67 +1,123 @@
 extends CharacterBody2D
 
-## guaiwu001 怪物状态机（2026-12-14）
-## 状态：待机 IDLE / 巡逻移动 MOVE / 攻击 ATTACK / 受击 HIT / 死亡 DEAD
+## guaiwu001 怪物状态机（2026-12-15 v2）
+## 状态：待机 IDLE / 巡逻移动 MOVE / 攻击 ATTACK / 受击 HIT / 起身 GETUP / 死亡 DEAD
 ## 行为：平时 待机↔巡逻 交替；玩家在 notice_range 内时朝玩家走；水平距离 <= attack_range 时攻击
 ## 受击接口 take_hit(weapon_id, damage, source_x)：
 ##   近战三连击(jinzhan)→hit1  踢腿(kick)/来福枪(laifu)→hit2  狙击枪(juji)→hit3
 ##   手枪(shouqiang)/机枪(jiqiang)→只闪白不打断动作
+## 2026-12-15 用户改版（事件帧驱动）：
+##   attack 的命中判定=attack 事件帧（不再用计时）
+##   hit2/hit3 击退位移=动画 start→end 事件帧窗口（距离锁定不变：速度按窗口时长反算）
+##   hit1 不变（仍前 kb_frames_hit1 帧匀速位移）
+##   hit3 播完没再挨打→播 getup 起身→回待机；倒地期间再挨打→播 hit4（倒地连击），
+##   从倒地起最多 1.5 秒强制 getup；getup 期间无敌，直到切换其他动画
+##   （只有 hit3 是倒地；hit1/hit2 普通受击，播完直接回待机）
+##   dead 死亡位移=start→end 事件帧窗口内匀速向后（替代原摩擦模式）
 ## Spine 注意：必须 set_update_mode(Manual) + 每帧 update_skeleton，否则和引擎自动推进叠加=2倍速
 
-@export var move_speed := 80.0         # 移动速度（像素/秒）
-@export var max_hp := 100              # 生命值
-@export var idle_wait_min := 1.5       # 待机最短秒数
-@export var idle_wait_max := 3.5       # 待机最长秒数
-@export var move_time_min := 1.0       # 单次巡逻最短秒数
-@export var move_time_max := 3.0       # 单次巡逻最长秒数
-@export var notice_range := 320.0      # 发现玩家的水平距离（发现后朝玩家走）
-@export var attack_range := 90.0       # 攻击触发的水平距离
-@export var attack_cd := 1.5           # 攻击冷却秒数
-@export var attack_damage := 10        # 攻击伤害（2026-12-14 玩家受伤系统）
-@export var attack_hit_time := 0.3     # 攻击动画播到第几秒时判定命中（出手时机）
-@export var attack_hit_range := 120.0  # 命中判定的水平距离（必须比 attack_range 大，玩家可能后退）
-@export var attack_hit_height := 100.0 # 命中判定的垂直容差
-@export var knockback_jinzhan := 150.0 # 被近战命中的击退速度（像素/秒，hit1 前 kb_frames_hit1 帧内匀速位移）
-@export var knockback_kick := 200.0    # 被踢腿命中的击退速度（hit2 前 kb_frames_hit2 帧内）
-@export var knockback_laifu := 260.0   # 被来福枪命中的击退速度（hit2 前 kb_frames_hit2 帧内）
-@export var knockback_juji := 400.0    # 被狙击枪命中的击退速度（hit3 前 kb_frames_hit3 帧内）
-@export var kb_frames_hit1 := 10.0     # hit1 击退位移的帧数范围（0~N帧，30帧/秒，2026-12-14 用户定）
-@export var kb_frames_hit2 := 10.0     # hit2 击退位移的帧数范围（来福枪/踢腿共用）
-@export var kb_frames_hit3 := 15.0     # hit3 击退位移的帧数范围（狙击枪）
-@export var knockback_dead := 200.0    # 死亡击飞初速度（死亡保持摩擦减速模式）
-@export var knockback_friction := 800.0 # 死亡击飞摩擦（每秒减速多少，越大停得越快）
+## 移动速度（像素/秒）
+@export var move_speed := 80.0
+## 生命值
+@export var max_hp := 100
+## 待机最短秒数
+@export var idle_wait_min := 1.5
+## 待机最长秒数
+@export var idle_wait_max := 3.5
+## 单次巡逻最短秒数
+@export var move_time_min := 1.0
+## 单次巡逻最长秒数
+@export var move_time_max := 3.0
+## 发现玩家的水平距离（发现后朝玩家走）
+@export var notice_range := 320.0
+## 攻击触发的水平距离
+@export var attack_range := 90.0
+## 攻击冷却秒数
+@export var attack_cd := 1.5
+## 攻击伤害
+@export var attack_damage := 10
+## 命中判定的水平距离（必须比 attack_range 大，玩家可能后退）
+@export var attack_hit_range := 120.0
+## 命中判定的垂直容差
+@export var attack_hit_height := 100.0
+## 被近战命中的击退速度（像素/秒，hit1 前 kb_frames_hit1 帧内匀速位移）
+@export var knockback_jinzhan := 150.0
+## 被踢腿命中的击退速度（换算距离用，见下）
+@export var knockback_kick := 200.0
+## 被来福枪命中的击退速度（换算距离用，见下）
+@export var knockback_laifu := 260.0
+## 被狙击枪命中的击退速度（换算距离用，见下）
+@export var knockback_juji := 400.0
+## hit1 击退位移的帧数范围（0~N帧，30帧/秒，帧窗口模式）
+@export var kb_frames_hit1 := 10.0
+## hit2 击退【距离】=速度×帧数/30（事件窗口内匀速，速度自动反算保持距离不变）
+@export var kb_frames_hit2 := 10.0
+## hit3 击退【距离】=速度×帧数/30（同上）
+@export var kb_frames_hit3 := 15.0
+## 死亡后位移速度（dead 动画 start→end 事件帧窗口内匀速，2026-12-15）
+@export var knockback_dead := 200.0
+## 倒地连击保护（秒）：从倒地起最多这么久强制 getup 起身
+@export var downed_max_time := 1.5
+## 倒地碰撞体（2026-12-16 改用矩形，可任意压扁）：hit3/hit4 倒地期间生效，起身恢复站立胶囊
+## 数值=世界像素（已自动抵消 CollisionShape2D 节点缩放），开"调试→显示碰撞形状"边跑边调
+## 躺倒碰撞体水平长度（像素）
+@export var downed_col_length := 200.0
+## 躺倒碰撞体垂直厚度（像素，想压多扁都行）
+@export var downed_col_thick := 60.0
+## 躺倒碰撞体中心高度（像素，负数=在怪物脚下原点上方）
+@export var downed_col_y := -30.0
+## 重力倍率（1=正常，越大掉得越快）
 @export var gravity_scale := 1.0
-@export var sprite_faces_left := true  # spine 原图是否面朝左（和主角同规则）
+## spine 原图是否面朝左（和主角同规则）
+@export var sprite_faces_left := true
+## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := true
 
-enum State { IDLE, MOVE, ATTACK, HIT, DEAD }
+enum State { IDLE, MOVE, ATTACK, HIT, GETUP, DEAD }
 const HIT_ANIMS := ["hit1", "hit2", "hit3"]
+const DOWNED_ANIMS := ["hit3", "hit4"]  # 倒地类动画（只有 hit3 是倒地，倒地中再挨打接 hit4）
 
 var _state: int = State.IDLE
-var _dir := -1                # 朝向/移动方向：-1=左 1=右
+var _dir := -1.0              # 朝向/移动方向：-1=左 1=右
 var _hp := 0
 var _wait_left := 0.0         # 当前状态剩余秒数（待机等待/巡逻时长）
 var _attack_cd_left := 0.0
 var _attack_hit_done := false  # 本次攻击是否已判定过命中（每次 _enter_attack 重置）
 var _flash_left := 0.0        # 闪白剩余秒数
 var _player: Node2D = null
-## 击退位移（2026-12-14 用户定）：受击动画前 N 帧内匀速位移，过了窗口立刻停
+var _downed_left := 0.0       # 倒地连击保护剩余秒数（hit2/hit3 进入时充值 downed_max_time）
+## 击退位移：模式1=帧窗口（hit1）；模式2=事件帧窗口（hit2/hit3/hit4/dead，start开end关）
+var _kb_mode := 0
 var _kb_dir := 0.0            # 击退方向（-1左/1右）
 var _kb_speed := 0.0          # 击退速度（像素/秒，窗口内匀速）
-var _kb_window := 0.0         # 击退窗口（秒）=帧数÷30
+var _kb_window := 0.0         # 帧窗口（秒）=帧数÷30（模式1用）
+var _kb_dist := 0.0           # 锁定击退距离（模式2用，速度=距离÷窗口时长）
+var _kb_est := 0.0            # 当前击退窗口的时长（秒，_set时从动画数据读出）
+var _kb_t0 := 0.0             # start 事件帧的轨道时间（测窗口时长用）
+var _kb_dur_cache := {}       # 各动画实测的 start→end 窗口时长（备用兜底）
 const SPINE_FPS := 30.0       # Spine 动画帧率（帧数↔秒换算用）
 
 @onready var sprite: SpineSprite = $SpineSprite
+@onready var _col: CollisionShape2D = $CollisionShape2D
+
+# 站立碰撞体原始状态（_ready 时记录，起身恢复用）
+var _stand_shape: Shape2D = null
+var _stand_y := 0.0
+var _down_rect := RectangleShape2D.new()  # 倒地用矩形（可任意压扁，2026-12-16）
 
 
 func _ready() -> void:
 	_hp = max_hp
+	# 记录站立碰撞体（倒地切换/起身恢复用）
+	_stand_shape = _col.shape
+	_stand_y = _col.position.y
 	# ⚠️ 必须设 Manual：否则引擎自动推进 + 脚本 update_skeleton 双重推进，动画 2 倍速播放
-	# （2026-12-14 诊断实锤：击退窗口内轨道时间每物理帧走 1/30 秒=2倍速）
 	sprite.set_update_mode(SpineConstant.UpdateMode_Manual)
 	add_to_group("monster")
 	if not sprite.animation_completed.is_connected(_on_anim_completed):
 		sprite.animation_completed.connect(_on_anim_completed)
+	if not sprite.animation_event.is_connected(_on_spine_event):
+		sprite.animation_event.connect(_on_spine_event)  # attack命中帧 + start/end位移窗口（2026-12-15）
 	_player = get_tree().get_first_node_in_group("player")
 	_enter_idle()
 	_log("怪物就位 hp=%d" % _hp)
@@ -114,24 +170,31 @@ func _physics_process(delta: float) -> void:
 				_apply_facing()
 		State.ATTACK:
 			velocity.x = 0.0
-			# 攻击动画播到 attack_hit_time 秒时判定一次命中（2026-12-14 玩家受伤系统）
-			if not _attack_hit_done:
-				var entry = sprite.get_animation_state().get_track(0)
-				var t: float = entry.get_track_time() if entry != null else 0.0
-				if t >= attack_hit_time:
-					_attack_hit_done = true
-					_try_hit_player()
+			# 命中判定改由 attack 事件帧触发（_on_spine_event，2026-12-15）
 		State.HIT:
-			# 受击击退：动画前 N 帧内匀速位移，过窗口立刻停（2026-12-14 用户定）
-			if _kb_speed > 0.0:
-				var entry = sprite.get_animation_state().get_track(0)
-				var t: float = entry.get_track_time() if entry != null else 999.0
-				velocity.x = _kb_dir * _kb_speed if t <= _kb_window else 0.0
+			if _kb_mode == 1:
+				# hit1 帧窗口击退：动画前 N 帧内匀速位移，过窗口立刻停（不变）
+				if _kb_speed > 0.0:
+					var entry = sprite.get_animation_state().get_track(0)
+					var t: float = entry.get_track_time() if entry != null else 999.0
+					velocity.x = _kb_dir * _kb_speed if t <= _kb_window else 0.0
+				else:
+					velocity.x = 0.0
 			else:
-				velocity.x = 0.0
+				# hit2/hit3/hit4 事件窗口击退：start 事件算出速度，end 事件清零（_on_spine_event）
+				velocity.x = _kb_dir * _kb_speed
+			# 倒地连击保护：倒地类动画累计计时，到点强制起身（2026-12-15 用户定）
+			if _base_anim() in DOWNED_ANIMS:
+				_downed_left -= delta
+				if _downed_left <= 0.0:
+					_log("倒地保护到点，强制起身")
+					_enter_getup()
+		State.GETUP:
+			velocity.x = 0.0
+			# 起身期间无敌（take_hit 开头直接 return），getup 播完回待机
 		State.DEAD:
-			# 死亡击飞：摩擦衰减到停
-			velocity.x = move_toward(velocity.x, 0.0, knockback_friction * delta)
+			# 死亡位移：dead 动画 start→end 事件窗口内匀速向后（2026-12-15 替代摩擦模式）
+			velocity.x = _kb_dir * _kb_speed
 
 	move_and_slide()
 
@@ -143,6 +206,8 @@ func _physics_process(delta: float) -> void:
 func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null) -> void:
 	if _state == State.DEAD:
 		return
+	if _state == State.GETUP:
+		return  # 起身无敌，直到切换其他动画（2026-12-15 用户定）
 	_hp -= damage
 	_flash_left = 0.12  # 所有命中都闪白
 	# 击退方向=远离攻击者；攻击者和自己同x时朝背后飞
@@ -154,39 +219,76 @@ func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null) -> 
 	var push_dir := signf(global_position.x - sx)
 	if push_dir == 0.0:
 		push_dir = -float(_dir)
-	# 面向攻击者（2026-12-14 用户要求：被打时必然面向玩家）
-	_dir = -int(push_dir)
+	# 面向攻击者（2026-12-14 用户要求：被打时必然转身面向玩家）
+	_dir = -signf(push_dir)
 	_apply_facing()
 	_log("受击 weapon=%s damage=%d hp=%d" % [weapon_id, damage, _hp])
 	if _hp <= 0:
-		velocity.x = push_dir * knockback_dead  # 死亡击飞（2026-12-14）
+		# 死亡位移：dead 动画 start→end 事件窗口内匀速向后
+		_kb_mode = 2
+		_kb_dir = push_dir
+		_kb_speed = 0.0  # start 事件时才给速度
 		_enter_dead()
+		return
+	# 手枪/机枪永远只闪白不打断（倒地中也一样）
+	if weapon_id == "shouqiang" or weapon_id == "jiqiang":
+		return
+	# 倒地中（hit3/hit4 播放中）再被打→hit4 倒地连击（2026-12-15 用户定：只有 hit3 是倒地，hit1/hit2 不倒地）
+	# hit4 不做击退位移（2026-12-15 用户定）：倒地原地挨揍
+	if _state == State.HIT and _base_anim() in DOWNED_ANIMS:
+		_kb_mode = 0
+		_kb_speed = 0.0
+		_enter_hit4()
 		return
 	match weapon_id:
 		"jinzhan":
-			_set_knockback(push_dir, knockback_jinzhan, kb_frames_hit1)  # hit1 前10帧位移
+			_set_knockback_frames(push_dir, knockback_jinzhan, kb_frames_hit1)  # hit1 前10帧位移（不变）
 			_enter_hit("hit1")
 		"kick":
-			_set_knockback(push_dir, knockback_kick, kb_frames_hit2)     # hit2 前10帧位移
+			_set_knockback_event(push_dir, knockback_kick * kb_frames_hit2 / SPINE_FPS, "hit2")
 			_enter_hit("hit2")
 		"laifu":
-			_set_knockback(push_dir, knockback_laifu, kb_frames_hit2)    # hit2 前10帧位移
+			_set_knockback_event(push_dir, knockback_laifu * kb_frames_hit2 / SPINE_FPS, "hit2")
 			_enter_hit("hit2")
 		"juji":
-			_set_knockback(push_dir, knockback_juji, kb_frames_hit3)     # hit3 前15帧位移
+			_set_knockback_event(push_dir, knockback_juji * kb_frames_hit3 / SPINE_FPS, "hit3")
 			_enter_hit("hit3")
-		"shouqiang", "jiqiang":
-			pass  # 只闪白，不打断当前动作
 		_:
-			_set_knockback(push_dir, knockback_jinzhan, kb_frames_hit1)
+			_set_knockback_frames(push_dir, knockback_jinzhan, kb_frames_hit1)
 			_enter_hit("hit1")
 
 
-## 设置击退位移窗口：方向×速度，在受击动画前 frames 帧内生效（HIT 状态物理帧里读取）
-func _set_knockback(dir: float, speed: float, frames: float) -> void:
+## 帧窗口击退（hit1）：动画前 frames 帧内匀速位移
+func _set_knockback_frames(dir: float, speed: float, frames: float) -> void:
+	_kb_mode = 1
 	_kb_dir = dir
 	_kb_speed = speed
 	_kb_window = frames / SPINE_FPS
+
+
+## 事件窗口击退（hit2/hit3/hit4）：位移距离锁定为 dist，start 事件时按窗口时长反算速度
+func _set_knockback_event(dir: float, dist: float, anim: String) -> void:
+	_kb_mode = 2
+	_kb_dir = dir
+	_kb_dist = dist
+	_kb_speed = 0.0  # start 事件时才给速度
+	# 窗口时长直接从动画数据读（EventTimeline 首尾帧时间差），精确；读不到用实测缓存兜底
+	_kb_est = _event_window(anim, _kb_dur_cache.get(anim, 10.0 / SPINE_FPS))
+
+
+## 从动画数据里读 start→end 事件窗口时长（EventTimeline 首尾帧时间差；读不到用 fallback）
+func _event_window(anim: String, fallback: float) -> float:
+	var a = sprite.get_skeleton().get_data().find_animation(anim)
+	if a == null:
+		return fallback
+	for tl in a.get_timelines():
+		if tl.get_type() == "EventTimeline":
+			var frames = tl.get_frames()
+			if frames.size() >= 2:
+				var w: float = frames[frames.size() - 1] - frames[0]
+				if w > 0.001:
+					return w
+	return fallback
 
 
 func is_dead() -> bool:
@@ -207,6 +309,9 @@ func _enter_idle() -> void:
 	_state = State.IDLE
 	_wait_left = randf_range(idle_wait_min, idle_wait_max)
 	velocity.x = 0.0
+	_kb_speed = 0.0
+	_kb_mode = 0
+	_set_downed_collision(false)  # 兜底恢复站立碰撞体
 	_play("idle", true)
 	_apply_facing()
 
@@ -214,6 +319,8 @@ func _enter_idle() -> void:
 func _enter_move() -> void:
 	_state = State.MOVE
 	_wait_left = randf_range(move_time_min, move_time_max)
+	_kb_speed = 0.0
+	_kb_mode = 0
 	_play("move", true)
 	_apply_facing()
 
@@ -223,13 +330,15 @@ func _enter_attack() -> void:
 	_attack_cd_left = attack_cd
 	_attack_hit_done = false  # 本次攻击还没判定命中
 	velocity.x = 0.0
+	_kb_speed = 0.0
+	_kb_mode = 0
 	_play("attack", false)
 	_apply_facing()
 	_log("攻击!")
 
 
-## 攻击命中判定（动画播到 attack_hit_time 时调用）：只打身前那一侧的玩家
-## 玩家翻滚无敌/受击后无敌时 take_damage 自动免疫（2026-12-14）
+## 攻击命中判定（attack 事件帧触发）：只打身前那一侧的玩家
+## 玩家翻滚无敌/受击后无敌时 take_damage 自动免疫
 func _try_hit_player() -> void:
 	if _player == null or not _player.has_method("take_damage"):
 		return
@@ -245,13 +354,57 @@ func _try_hit_player() -> void:
 
 func _enter_hit(anim: String) -> void:
 	_state = State.HIT
-	# velocity.x 不用管：HIT 状态物理帧里按击退窗口（_set_knockback 设置的参数）每帧计算
 	_play(anim, false)
+	if anim == "hit3":
+		_downed_left = downed_max_time  # 只有 hit3 倒地：倒地连击保护计时开始（2026-12-15）
+		_set_downed_collision(true)     # 倒地碰撞体：变低变长
+
+
+## 倒地碰撞体切换（2026-12-16 改矩形）：on=true 换成躺倒矩形（想多扁都行），false 恢复站立胶囊
+## 矩形的 size 会被 CollisionShape2D 节点缩放（1.91, 2.16）放大，所以设置时除以缩放，保证检查器里填的=世界像素
+## ⚠️ 必须用 set_deferred：本函数在命中信号（物理刷新中）被调用，直接改 shape/position 会报错（2026-12-16 修）
+func _set_downed_collision(on: bool) -> void:
+	if on:
+		var sx: float = maxf(absf(_col.scale.x), 0.001)
+		var sy: float = maxf(absf(_col.scale.y), 0.001)
+		_down_rect.size = Vector2(downed_col_length / sx, downed_col_thick / sy)
+		_col.set_deferred("shape", _down_rect)
+		_col.set_deferred("rotation", 0.0)
+		_col.set_deferred("position", Vector2(_col.position.x, downed_col_y))
+	else:
+		_col.set_deferred("shape", _stand_shape)
+		_col.set_deferred("rotation", 0.0)
+		_col.set_deferred("position", Vector2(_col.position.x, _stand_y))
+
+
+## 倒地中再受击：hit4 播一次（不循环），每次受击都从头重播（2026-12-16 用户定）；起身由 _downed_left 计时器强制
+func _enter_hit4() -> void:
+	_state = State.HIT
+	_set_downed_collision(true)  # 倒地连击期间保持躺倒碰撞
+	if _play_check("hit4"):
+		# set_animation 每次都会新建播放条目 → 同名也能从头重播，不用等播完
+		sprite.get_animation_state().set_animation("hit4", false, 0)
+	_log("倒地连击 hit4")
+
+
+## 起身：播 getup，期间无敌（take_hit 开头拦截），播完回待机
+func _enter_getup() -> void:
+	_kb_speed = 0.0
+	_kb_mode = 0
+	velocity.x = 0.0
+	_set_downed_collision(false)  # 起身恢复站立碰撞体
+	if not _play_check("getup"):
+		_enter_idle()  # 没有 getup 动画就兜底直接回待机
+		return
+	_state = State.GETUP
+	sprite.get_animation_state().set_animation("getup", false, 0)
+	_log("起身 getup（期间无敌）")
 
 
 func _enter_dead() -> void:
 	_state = State.DEAD
-	# 不清 velocity.x：死亡击飞速度由 take_hit 设置，DEAD 状态物理帧里按摩擦衰减（2026-12-14 修复击飞被清零）
+	_set_downed_collision(false)  # 死亡恢复站立碰撞体（防止倒地中死亡卡着横胶囊）
+	# 不清 velocity.x：死亡位移速度由事件窗口驱动（2026-12-15）
 	_play("dead", false)
 	_log("死亡")
 
@@ -282,10 +435,16 @@ func _player_in_sight() -> bool:
 
 
 func _play(anim: String, loop: bool) -> void:
-	if sprite.get_skeleton().get_data().find_animation(anim) == null:
-		push_warning("guaiwu001 缺少动画: " + anim)
+	if not _play_check(anim):
 		return
 	sprite.get_animation_state().set_animation(anim, loop, 0)
+
+
+func _play_check(anim: String) -> bool:
+	if sprite.get_skeleton().get_data().find_animation(anim) == null:
+		push_warning("guaiwu001 缺少动画: " + anim)
+		return false
+	return true
 
 
 ## 朝向镜像（和主角同一规则：原图朝左时，向右走 scale.x 取负）
@@ -300,12 +459,51 @@ func _apply_facing() -> void:
 		sprite.scale.x = sx if face_right else -sx
 
 
-## 动画播完回调：只认当前状态对应的动画（spine-godot 会给被替换的旧动画也发完成事件）
+## Spine 事件帧（2026-12-15）：attack=攻击命中帧；start/end=击退/死亡位移窗口
+func _on_spine_event(_sp, _as, entry, event) -> void:
+	if event == null:
+		return
+	if entry.get_track_index() != 0:
+		return
+	if not event.has_method("get_data") or event.get_data() == null:
+		return
+	var ev_name: String = event.get_data().get_event_name()
+	var anim: String = entry.get_animation().get_name()
+	# 攻击命中帧
+	if _state == State.ATTACK and anim == "attack" and ev_name == "attack":
+		if not _attack_hit_done:
+			_attack_hit_done = true
+			_try_hit_player()
+		return
+	# 位移窗口（只认当前 0 号轨道正在播的动画——被替换的旧动画事件不理）
+	if ev_name == "start":
+		if _state == State.DEAD and anim == "dead":
+			_kb_t0 = entry.get_track_time()
+			_kb_speed = knockback_dead  # 死亡位移速度（恒定）
+		elif _state == State.HIT and _kb_mode == 2 and anim == _base_anim():
+			# ⚠️ 必须判 _kb_mode==2：hit4 不做位移（mode=0），它自己的 start 事件不能重启击退（2026-12-16 修）
+			_kb_t0 = entry.get_track_time()
+			_kb_speed = _kb_dist / maxf(_kb_est, 0.033)
+	elif ev_name == "end":
+		if (_state == State.DEAD and anim == "dead") or (_state == State.HIT and anim == _base_anim()):
+			if _kb_speed != 0.0:
+				_kb_dur_cache[anim] = entry.get_track_time() - _kb_t0  # 实测窗口，下次速度更准
+				_kb_speed = 0.0
+
+
+## 动画播完回调：只认当前状态对应的动画（spine-godot 会给被替换的旧动画也发完成事件，必须核对 _base_anim）
 func _on_anim_completed(_sp: SpineSprite, _state_obj, entry) -> void:
 	var anim: String = entry.get_animation().get_name()
 	if _state == State.ATTACK and anim == "attack":
 		_enter_idle()
-	elif _state == State.HIT and anim in HIT_ANIMS:
+	elif _state == State.HIT:
+		if (anim == "hit1" or anim == "hit2") and _base_anim() == anim:
+			_enter_idle()  # hit1/hit2 普通受击：播完直接回待机（不倒地）
+		elif anim == "hit3" and _base_anim() == "hit3":
+			# hit3 倒地：播完没再挨打（挨打已切 hit4，轮不到这个分支）→起身
+			_enter_getup()
+		# hit4 播完停在最后一帧（倒地姿势），不做任何切换：起身由 _downed_left 倒地保护计时器强制
+	elif _state == State.GETUP and anim == "getup" and _base_anim() == "getup":
 		_enter_idle()
 
 

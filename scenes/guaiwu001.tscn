@@ -9,15 +9,15 @@ height = 100.0
 
 [node name="Guaiwu001" type="CharacterBody2D" unique_id=1796339341]
 collision_layer = 2
-collision_mask = 1
 script = ExtResource("2_main")
 move_speed = 450.0
-max_hp = 11100
+max_hp = 6100
 notice_range = 620.0
 knockback_jinzhan = 400.0
 knockback_kick = 800.0
-knockback_laifu = 800.0
+knockback_laifu = 1000.0
 knockback_juji = 1000.0
+downed_col_y = -20.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=55134013]
 position = Vector2(0, -112.46)

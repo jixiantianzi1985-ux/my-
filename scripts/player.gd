@@ -57,9 +57,11 @@ extends CharacterBody2D
 ## 翻滚无敌时间（秒，2026-12-14 用户要求：动作游戏标准躲避无敌帧）
 @export var roll_invincible_time := 0.4
 ## ============ 玩家生命（2026-12-14）============
+## 玩家生命值上限
 @export var max_hp := 100
-## 受击击退初速度/摩擦（像素/秒；朝远离攻击者方向）
+## 受击击退初速度（像素/秒，朝远离攻击者方向）
 @export var hurt_knockback := 220.0
+## 受击击退的摩擦衰减（每秒减速多少，越大停得越快）
 @export var hurt_friction := 700.0
 ## 受击后无敌时间（秒，期间闪烁提示）
 @export var hurt_invincible_time := 1.0
@@ -71,6 +73,10 @@ extends CharacterBody2D
 @export var runfast_dir_grace := 0.15
 ## 贴地吸附距离（像素）：默认只有 1px，高速移动滚过瓦片凹凸会被颠飞打断动作；调大后小凹凸贴着走，真悬崖照样掉
 @export var floor_snap := 16.0
+## 下蹲碰撞体总高（世界像素，2026-12-16）：下蹲时胶囊压到这个高度，起身自动还原站立高度
+@export var crouch_col_height := 130.0
+## 下蹲碰撞体中心高度（像素，负数=在角色脚下原点上方）
+@export var crouch_col_y := -70.0
 ## 投掷拖拽半径（像素）：按下左键后以此为圆心，鼠标只能拖这么远（拉满=最大力道）
 @export var throw_drag_radius := 200.0
 ## 投掷最大初速度（像素/秒）：拖满半径时的出手速度，直接决定最远投掷距离
@@ -87,33 +93,60 @@ extends CharacterBody2D
 @export var throw_aim_hold := 0.5
 ## 开火CD（秒）：每把武器的最小开火间隔，点 Player 节点在右侧逐把调
 ## 冲锋枪长按连发也受它限制（射速上限）；近战/鱼竿没有开火动画，预留备用
+## 近战连击CD（秒）
 @export var cd_jinzhan := 0.4
+## 冲锋枪开火CD（秒）
 @export var cd_jiqiang := 0.1
+## 狙击枪开火CD（秒）
 @export var cd_juji := 1.0
+## 来福枪开火CD（秒）
 @export var cd_laifu := 0.5
+## 手枪开火CD（秒）
 @export var cd_shouqiang := 0.25
+## 投掷武器开火CD（秒）
 @export var cd_touzhi := 0.8
+## 鱼竿CD（秒，预留）
 @export var cd_yugan := 0.5
 ## ============ 武器伤害（2026-12-14 战斗闭环，都可在检查器调）============
+## 手枪命中伤害
 @export var dmg_shouqiang := 8
+## 冲锋枪每发命中伤害
 @export var dmg_jiqiang := 5
+## 狙击枪命中伤害
 @export var dmg_juji := 45
+## 来福枪命中伤害
 @export var dmg_laifu := 25
-@export var dmg_jinzhan := 12   # 近战每段命中的伤害
-@export var dmg_touzhi := 30    # 投掷物命中伤害
-@export var dmg_kick := 15      # 踢腿命中伤害（命中播怪物hit2）
+## 近战每段命中的伤害
+@export var dmg_jinzhan := 12
+## 投掷物命中伤害
+@export var dmg_touzhi := 30
+## 踢腿命中伤害（命中播怪物hit2）
+@export var dmg_kick := 15
 ## 近战挥砍判定框尺寸/位置（像素，2026-12-14 用户要求扩大2.5倍：70/60→175/150）
+## 近战判定框宽度（像素）
 @export var melee_box_width := 175.0
+## 近战判定框中心向前偏移（像素）
 @export var melee_box_offset := 150.0
-## 踢腿判定框尺寸/位置（比近战大，2026-12-14 用户要求）：宽度和身前偏移（像素）
+## 近战命中窗口（秒）：攻击事件帧 attack 触发判定后，保持这么久自动关闭（2026-12-15 用户定：攻击帧=attack事件帧）
+@export var melee_hit_duration := 0.1
+## 跳跃攻击判定框（2026-12-15 用户定：覆盖上方+前方+下方）：比地面挥砍高大得多，中心基本正对人物
+## 跳跃攻击判定框宽度（像素）
+@export var air_box_width := 200.0
+## 跳跃攻击判定框高度（像素，覆盖上下）
+@export var air_box_height := 400.0
+## 跳跃攻击判定框中心向前偏移（像素，前后覆盖之差）
+@export var air_box_forward := 40.0
+## 踢腿判定框尺寸/位置（比近战大，2026-12-14 用户要求）
+## 踢腿判定框宽度（像素）
 @export var kick_box_width := 110.0
+## 踢腿判定框中心向前偏移（像素）
 @export var kick_box_offset := 75.0
-## 子弹飞行速度（像素/秒，直线弹道）
 ## 子弹飞行速度（像素/秒）。⚠️ 别超过约2400：子弹是逐帧瞬移，速度太快会一帧穿过怪物身体（打不中）
 @export var bullet_speed := 2400.0
 ## ============ 钓鱼参数（都可在检查器调）============
-## 抛竿后鱼上钩的最短/最长等待（秒，随机）——以后接提示小特效
+## 抛竿后鱼上钩的最短等待（秒）——以后接提示小特效
 @export var fish_bite_min := 2.0
+## 抛竿后鱼上钩的最长等待（秒）
 @export var fish_bite_max := 5.0
 ## 鱼的力：换方向的平均间隔（秒，实际±50%随机）
 @export var fish_force_interval := 1.2
@@ -133,8 +166,11 @@ extends CharacterBody2D
 ## 近战连击窗口（秒）：点击后这么久内再点击升级下一段（fire1→fire2→fire3），超时重新从fire1开始
 @export var combo_window := 0.5
 ## 三段连击的前冲位移距离（像素）：动画事件帧 start→end 之间匀速移动这段距离（无缓动），点 Player 在右侧调
+## 第1击前冲距离（像素）
 @export var melee_lunge_1 := 60.0
+## 第2击前冲距离（像素）
 @export var melee_lunge_2 := 60.0
+## 第3击前冲距离（像素）
 @export var melee_lunge_3 := 80.0
 ## 近战连击最小间隔（秒）：fire1/fire2 点击后这么久内无法再连击（2026-12-08 用户定，写死不调）
 const COMBO_MIN_INTERVAL := 0.25
@@ -158,6 +194,12 @@ enum FishPhase { CAST, WAIT, PULL_BEGIN, PULL, CATCH, IDLE }
 @onready var sprite = $SpineSprite
 ## 刀光 Spine 节点（daoguang01）：近战 fire1/2/3 对应播放 attack1/2/3，跟随人物（Player 子节点）
 @onready var daoguang = get_node_or_null("DaoguangSprite")
+@onready var _col: CollisionShape2D = $CollisionShape2D
+
+## 下蹲碰撞体（2026-12-16）：站立胶囊参数在 _ready 记录，下蹲压扁/起身还原由 _set_crouch_collision 处理
+var _stand_cap_height := 0.0   # 站立胶囊高度（本地单位，未乘节点缩放）
+var _stand_col_y := 0.0        # 站立碰撞体中心高度
+var _crouch_col_on := false    # 当前是否蹲姿碰撞
 
 ## 枪口火光实例（_ready 里生成，Player 子节点）与剩余显示时间
 var _qh_fx: Node2D = null
@@ -173,6 +215,7 @@ var _melee_box: Area2D = null
 var _melee_box_shape: RectangleShape2D = null  # 判定框形状（踢腿时加宽，近战恢复默认）
 var _melee_box_offset := 60.0   # 判定框身前偏移（踢腿=kick_box_offset，近战=60）
 var _melee_hit_ids: Array = []  # 本段挥击已命中的怪物 instance_id
+var _melee_hit_left := 0.0      # 命中窗口剩余秒数（attack 事件帧开启，倒计时自动关）
 var _melee_box_weapon := "jinzhan"  # 当前判定框的武器类型（jinzhan=近战挥砍 / kick=踢腿，2026-12-14）
 var _melee_box_damage := 12
 
@@ -233,6 +276,9 @@ func _ready() -> void:
 	add_to_group("player")  # 怪物/系统靠这个组找到玩家（2026-12-14）
 	collision_mask = 3  # 平时撞世界(层1)+怪物(层2)；翻滚时 _physics_process 会改成 1 穿怪（2026-12-14）
 	hp = max_hp
+	# 记录站立碰撞体参数（下蹲压扁/起身还原用，2026-12-16）
+	_stand_cap_height = (_col.shape as CapsuleShape2D).height
+	_stand_col_y = _col.position.y
 	_create_hp_ui()
 	_create_melee_hitbox()
 	_register_input_actions()
@@ -294,6 +340,10 @@ func _physics_process(delta: float) -> void:
 	var want_mask: int = 1 if state == State.ROLL else 3
 	if collision_mask != want_mask:
 		collision_mask = want_mask
+	# 下蹲碰撞体跟随状态（2026-12-16）：蹲下压扁、起身还原；每帧对账集中处理，任何状态切换路径都不会漏
+	var want_crouch_col := state == State.CROUCH
+	if want_crouch_col != _crouch_col_on:
+		_set_crouch_collision(want_crouch_col)
 	if _invincible_left > 0.0:
 		_invincible_left -= delta
 	# 无敌期间半透明闪烁（占位表现：翻滚无敌+受击后无敌都有，2026-12-14）
@@ -336,6 +386,14 @@ func _physics_process(delta: float) -> void:
 	# 开火CD倒计时
 	if _fire_cd_left > 0.0:
 		_fire_cd_left -= delta
+	if _melee_hit_left > 0.0:
+		_melee_hit_left -= delta
+		if _melee_hit_left <= 0.0:
+			_melee_hitbox_off()  # 命中窗口到点自动关
+		elif _melee_box != null:
+			# 窗口内每物理帧轮询重叠（body_entered 信号在短窗口下偶尔漏发，2026-12-15 测试实锤）
+			for body in _melee_box.get_overlapping_bodies():
+				_on_melee_box_hit(body)
 	# 近战连击窗口倒计时（只负责关窗；攻击中的动画播完照常回正常，段数在结束/取消时重置）
 	_combo_since_swing += delta
 	if _combo_window > 0.0:
@@ -529,11 +587,11 @@ func _state_jumping(dir: float, delta: float) -> void:
 		velocity.x = dir * (air_forward_speed if forward else air_backward_speed)
 	else:
 		velocity.x = 0.0
-	# 近战专属：空中点击左键=跳跃攻击（融合 jumping_attack，播一次）
+	# 近战专属：空中点击左键=跳跃攻击（融合 jumping_attack，播一次；判定由 attack 事件帧触发）
 	if Input.is_action_just_pressed("fire") and sprite.current_anim_group() == "jinzhan" \
 			and _base_anim != "jinzhan/jumping_attack":
 		_set_base("jumping_attack", false)
-		_melee_hitbox_on()  # 跳跃攻击判定开（2026-12-14）
+		_play_daoguang_named("attack4")  # 刀光（2026-12-15）
 	# 起跳瞬间地板检测有延迟，加 0.15 秒宽限，防止刚离地就误判落地
 	if is_on_floor() and air_time > 0.15:
 		_enter_land()
@@ -734,6 +792,21 @@ func _enter_kick() -> void:
 	_log("状态: KICK")
 
 
+## 下蹲碰撞体切换（2026-12-16）：on=true 压扁胶囊到 crouch_col_height，false 恢复站立
+## 用 set_deferred：受击/死亡在怪物攻击或子弹的物理信号里触发状态切换，直接改碰撞会报 flushing queries 错
+## 胶囊高度填的是世界像素，除以节点缩放 y（1.9）换成本地单位；胶囊最小高度=2×半径，压不到会更小
+func _set_crouch_collision(on: bool) -> void:
+	_crouch_col_on = on
+	var cap: CapsuleShape2D = _col.shape
+	if on:
+		var sy: float = maxf(absf(_col.scale.y), 0.001)
+		cap.set_deferred("height", maxf(crouch_col_height / sy, cap.radius * 2.0))
+		_col.set_deferred("position", Vector2(_col.position.x, crouch_col_y))
+	else:
+		cap.set_deferred("height", _stand_cap_height)
+		_col.set_deferred("position", Vector2(_col.position.x, _stand_col_y))
+
+
 ## 进入下蹲：下半身 gongyong/down 循环 + 上身武器 attack 融合
 ## 近战武器=直接播放 jinzhan/down（不融合，2026-12-08 用户定）
 ## 下蹲时不能移动/跳跃/翻滚/奔跑，但可以开枪（用户定 2026-12-06）
@@ -787,7 +860,7 @@ func _crouch_melee_attack() -> void:
 	_base_anim = "jinzhan/down_attack"
 	_crouch_attacking = true
 	sprite.play_track("jinzhan/down_attack", false, 0, 0.0)
-	_melee_hitbox_on()  # 下蹲攻击判定开（2026-12-14）
+	_play_daoguang_named("attack6")  # 刀光（2026-12-15；判定由 attack 事件帧触发）
 	_log("近战: 下蹲攻击")
 
 
@@ -864,17 +937,22 @@ func _update_melee_hitbox() -> void:
 	_melee_box.position.x = _melee_box_offset * face
 
 
-func _melee_hitbox_on(weapon: String = "jinzhan", damage: int = -1) -> void:
+func _melee_hitbox_on(weapon: String = "jinzhan", damage: int = -1, air: bool = false) -> void:
 	_melee_hit_ids.clear()
 	_melee_box_weapon = weapon
 	_melee_box_damage = damage if damage >= 0 else dmg_jinzhan
-	# 判定框尺寸按武器切换（2026-12-14）：踢腿=kick_box，近战=melee_box
+	# 判定框尺寸按攻击类型切换（2026-12-14/15）：踢腿=kick_box，跳跃攻击=air_box（上+前+下），近战=melee_box
 	if _melee_box_shape != null:
 		if weapon == "kick":
 			_melee_box_shape.size.x = kick_box_width
+			_melee_box_shape.size.y = 110.0
 			_melee_box_offset = kick_box_offset
+		elif air:
+			_melee_box_shape.size = Vector2(air_box_width, air_box_height)
+			_melee_box_offset = air_box_forward
 		else:
 			_melee_box_shape.size.x = melee_box_width
+			_melee_box_shape.size.y = 110.0
 			_melee_box_offset = melee_box_offset
 	if _melee_box != null:
 		_melee_box.set_deferred("monitoring", true)  # 物理回调里不能直接改，延迟到物理帧结束
@@ -976,12 +1054,16 @@ func _start_melee_swing(stage: int) -> void:
 	_log("近战: fire%d" % stage)
 
 
-## 刀光（daoguang01）：近战第 N 段挥击时播放 attackN，动作间零缓动（2026-12-11 用户方案）
+## 刀光（daoguang01）：近战攻击时播放对应刀光动画，动作间零缓动（2026-12-11 用户方案）
+## 映射（2026-12-15 扩充）：fire1/2/3→attack1/2/3、jumping_attack→attack4、attack2(蓄力释放)→attack5、down_attack→attack6
 ## 节点是 Player 子节点→自动跟随人物；朝向镜像跟主精灵一致
 func _play_daoguang(stage: int) -> void:
+	_play_daoguang_named("attack%d" % stage)
+
+
+func _play_daoguang_named(danim: String) -> void:
 	if daoguang == null:
 		return
-	var danim := "attack%d" % stage
 	var found := false
 	for a in daoguang.get_skeleton().get_data().get_animations():
 		if a.get_name() == danim:
@@ -1024,7 +1106,7 @@ func _state_attack() -> void:
 		_enter_jumping()
 
 
-## Spine 动画事件帧：近战连击的 start（开始前冲）/ end（停止前冲）
+## Spine 动画事件帧：start/end=近战前冲位移；attack=攻击帧（开命中判定，2026-12-15 用户定）
 func _on_spine_event(_sp, _as, entry, event) -> void:
 	if event == null:
 		return
@@ -1033,6 +1115,15 @@ func _on_spine_event(_sp, _as, entry, event) -> void:
 	if not event.has_method("get_data") or event.get_data() == null:
 		return
 	var ev_name: String = event.get_data().get_event_name()
+	# 攻击帧：近战命中窗口开启，melee_hit_duration 秒后自动关
+	# 适用：fire1/2/3 连击、jumping_attack 跳跃攻击、attack2 蓄力释放、down_attack 下蹲攻击
+	# （踢腿没有 attack 事件，仍走下面 KICK 分支的 start→end）
+	# 跳跃攻击用大判定框（上方+前方+下方，2026-12-15 用户定）
+	if ev_name == "attack":
+		_melee_hitbox_on("jinzhan", -1, _base_anim == "jinzhan/jumping_attack")
+		_melee_hit_left = melee_hit_duration
+		_log("攻击帧: 判定开 %.2fs%s" % [melee_hit_duration, "（空中大判定框）" if _base_anim == "jinzhan/jumping_attack" else ""])
+		return
 	# 踢腿：命中窗口和 kick 动画事件帧同步——start=怪物受击帧才开判定，end 关（2026-12-14 用户定）
 	if state == State.KICK:
 		if ev_name == "start":
@@ -1049,12 +1140,10 @@ func _on_spine_event(_sp, _as, entry, event) -> void:
 		_lunge_active = true
 		_lunge_start_time = entry.get_track_time()
 		_lunge_speed = _lunge_distance(_combo_stage) / _lunge_duration(anim)
-		_melee_hitbox_on()  # 挥击判定开（2026-12-14）
 		_log("前冲开始: %s 速度=%.1f 时长=%.3f 轨道时间=%.3f" % [anim, _lunge_speed, _lunge_duration(anim), _lunge_start_time])
 	elif ev_name == "end" and _lunge_active:
 		_lunge_active = false
 		_lunge_dur_cache[anim] = entry.get_track_time() - _lunge_start_time  # 记下实测时长，下次前冲速度就准了
-		_melee_hitbox_off()  # 挥击判定关（2026-12-14）
 		_log("前冲结束: %s 实测时长=%.3f 轨道时间=%.3f" % [anim, _lunge_dur_cache[anim], entry.get_track_time()])
 
 
@@ -1106,6 +1195,7 @@ func _state_charge() -> void:
 			_enter_normal()
 			return
 		_set_base("jinzhan/attack2", false, 0.0)  # 瞬间切换，不和起手动画平滑过渡
+		_play_daoguang_named("attack5")  # 刀光（2026-12-15；判定由 attack 事件帧触发）
 		_log("蓄力释放: attack2")
 
 
