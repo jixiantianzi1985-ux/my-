@@ -1,0 +1,37 @@
+[gd_scene format=3 uid="uid://y5vj4njlyuyi"]
+
+[ext_resource type="Texture2D" uid="uid://dpcm8xren6byb" path="res://图片文件/特效/spark01.png" id="1_spark"]
+[ext_resource type="Script" uid="uid://bfeilk0jcq8bk" path="res://scripts/fx_one_shot.gd" id="2_script"]
+
+[sub_resource type="Gradient" id="Gradient_1"]
+offsets = PackedFloat32Array(0, 0.35, 1)
+colors = PackedColorArray(1, 1, 0.95, 1, 1, 0.75, 0.15, 1, 1, 0.35, 0.05, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_1"]
+gradient = SubResource("Gradient_1")
+
+[sub_resource type="ParticleProcessMaterial" id="PPM_1"]
+particle_flag_disable_z = true
+spread = 50.0
+initial_velocity_min = 150.0
+initial_velocity_max = 450.0
+gravity = Vector3(0, 500, 0)
+damping_min = 100.0
+damping_max = 200.0
+scale_min = 0.35
+scale_max = 0.8
+color_ramp = SubResource("GradientTexture1D_1")
+
+[node name="HitSpark" type="Node2D" unique_id=617906498]
+script = ExtResource("2_script")
+
+[node name="GPUParticles2D" type="GPUParticles2D" parent="." unique_id=383577903]
+emitting = false
+amount = 14
+texture = ExtResource("1_spark")
+lifetime = 0.35
+one_shot = true
+explosiveness = 0.85
+visibility_rect = Rect2(-300, -300, 600, 600)
+local_coords = true
+process_material = SubResource("PPM_1")

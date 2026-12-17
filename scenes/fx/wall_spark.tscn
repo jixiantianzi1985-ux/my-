@@ -1,0 +1,40 @@
+[gd_scene load_steps=5 format=3 uid="uid://cfxwalspark001"]
+
+[ext_resource type="Texture2D" uid="uid://qjdgj18r8k3k" path="res://图片文件/特效/shard01.png" id="1_shard"]
+[ext_resource type="Script" path="res://scripts/fx_one_shot.gd" id="2_script"]
+
+[sub_resource type="Gradient" id="Gradient_1"]
+offsets = PackedFloat32Array(0, 0.4, 1)
+colors = PackedColorArray(1, 1, 0.9, 1, 1, 0.65, 0.1, 1, 1, 0.4, 0.05, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_1"]
+gradient = SubResource("Gradient_1")
+
+[sub_resource type="ParticleProcessMaterial" id="PPM_1"]
+particle_flag_disable_z = true
+direction = Vector3(1, 0, 0)
+spread = 40.0
+gravity = Vector3(0, 900, 0)
+initial_velocity_min = 250.0
+initial_velocity_max = 600.0
+angular_velocity_min = -720.0
+angular_velocity_max = 720.0
+damping_min = 50.0
+damping_max = 150.0
+scale_min = 0.4
+scale_max = 0.9
+color_ramp = SubResource("GradientTexture1D_1")
+
+[node name="WallSpark" type="Node2D"]
+script = ExtResource("2_script")
+
+[node name="GPUParticles2D" type="GPUParticles2D" parent="."]
+emitting = false
+local_coords = true
+amount = 10
+process_material = SubResource("PPM_1")
+texture = ExtResource("1_shard")
+lifetime = 0.4
+one_shot = true
+explosiveness = 0.9
+visibility_rect = Rect2(-300, -300, 600, 600)

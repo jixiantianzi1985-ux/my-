@@ -12,16 +12,23 @@ collision_layer = 2
 script = ExtResource("2_main")
 move_speed = 450.0
 max_hp = 6100
-notice_range = 620.0
+move_time_min = 2.0
+move_time_max = 5.0
+notice_range = 1020.0
+attack_range = 150.0
+attack_hit_range = 160.0
 knockback_jinzhan = 400.0
 knockback_kick = 800.0
 knockback_laifu = 1000.0
 knockback_juji = 1000.0
+downed_col_length = 280.0
 downed_col_y = -20.0
+downed_col_x = 6.66
+downed_col_delay = 0.15
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=55134013]
-position = Vector2(0, -112.46)
-scale = Vector2(1.91, 2.16)
+position = Vector2(-22.945, -115.95)
+scale = Vector2(3.3, 2.31)
 shape = SubResource("CapsuleShape2D_body")
 
 [node name="SpineSprite" type="SpineSprite" parent="." unique_id=555635604]

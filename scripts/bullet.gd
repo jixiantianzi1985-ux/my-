@@ -2,6 +2,8 @@
 ## 出生=枪口 point_attack 骨骼位置，方向=骨骼朝向；命中怪物→take_hit；命中世界/超时→销毁
 extends Area2D
 
+const Fx = preload("res://scripts/fx.gd")  # 特效触发口（命中火花/打墙火星，2026-12-17）
+
 var velocity := Vector2.ZERO
 var weapon_id := ""
 var damage := 10
@@ -32,4 +34,8 @@ func _on_body_entered(body: Node) -> void:
 		return  # 忽略射手自己
 	if body.is_in_group("monster"):
 		body.take_hit(weapon_id, damage, source_x)
+		Fx.play(get_parent(), "hit_spark", global_position, velocity.normalized())  # 命中火花：朝子弹飞行方向喷（2026-12-17）
+	else:
+		# 打墙：火星朝子弹飞来方向溅（反方向）
+		Fx.play(get_parent(), "wall_spark", global_position, -velocity.normalized())
 	queue_free()  # 命中任何东西都销毁

@@ -54,6 +54,10 @@ extends CharacterBody2D
 @export var kb_frames_hit2 := 10.0
 ## hit3 击退【距离】=速度×帧数/30（同上）
 @export var kb_frames_hit3 := 15.0
+## 来福枪命中触发倒地（hit3 整套：倒地+起身）的概率（0~1，2026-12-17 用户定：没触发=普通受击 hit2）
+@export var laifu_knockdown_chance := 0.1
+## 狙击枪命中触发倒地（hit3 整套）的概率（0~1，2026-12-17 用户定：没触发=普通受击 hit2）
+@export var juji_knockdown_chance := 0.7
 ## 死亡后位移速度（dead 动画 start→end 事件帧窗口内匀速，2026-12-15）
 @export var knockback_dead := 200.0
 ## 倒地连击保护（秒）：从倒地起最多这么久强制 getup 起身
@@ -66,6 +70,10 @@ extends CharacterBody2D
 @export var downed_col_thick := 60.0
 ## 躺倒碰撞体中心高度（像素，负数=在怪物脚下原点上方）
 @export var downed_col_y := -30.0
+## 躺倒碰撞体中心水平偏移（像素，正=右负=左；躺倒的身体往一边倒时用它对齐）
+@export var downed_col_x := 0.0
+## 倒地碰撞体延迟（秒）：倒地动画开始后这么久才切换躺倒碰撞体（2026-12-17 用户定）
+@export var downed_col_delay := 0.1
 ## 重力倍率（1=正常，越大掉得越快）
 @export var gravity_scale := 1.0
 ## spine 原图是否面朝左（和主角同规则）
@@ -102,14 +110,20 @@ const SPINE_FPS := 30.0       # Spine 动画帧率（帧数↔秒换算用）
 
 # 站立碰撞体原始状态（_ready 时记录，起身恢复用）
 var _stand_shape: Shape2D = null
+var _stand_x := 0.0
 var _stand_y := 0.0
 var _down_rect := RectangleShape2D.new()  # 倒地用矩形（可任意压扁，2026-12-16）
+# 倒地碰撞体延迟切换（2026-12-17 用户定：倒地后 downed_col_delay 秒再换碰撞体，集中对账处理）
+var _downed_col_on := false       # 当前是否躺倒碰撞
+var _downed_col_pending := false  # 是否正在等待延迟切换
+var _downed_col_wait := 0.0       # 延迟切换剩余秒数
 
 
 func _ready() -> void:
 	_hp = max_hp
 	# 记录站立碰撞体（倒地切换/起身恢复用）
 	_stand_shape = _col.shape
+	_stand_x = _col.position.x
 	_stand_y = _col.position.y
 	# ⚠️ 必须设 Manual：否则引擎自动推进 + 脚本 update_skeleton 双重推进，动画 2 倍速播放
 	sprite.set_update_mode(SpineConstant.UpdateMode_Manual)
@@ -136,6 +150,21 @@ func _physics_process(delta: float) -> void:
 		velocity.y += ProjectSettings.get_setting("physics/2d/default_gravity", 980) * gravity_scale * delta
 	if _attack_cd_left > 0.0:
 		_attack_cd_left -= delta
+	# 倒地碰撞体延迟切换（2026-12-17 用户定）：倒地动画开始 downed_col_delay 秒后才换躺倒矩形，
+	# 离开倒地立即恢复站立。每帧对账集中处理，任何状态切换路径都不会漏
+	var want_downed := _state == State.HIT and _base_anim() in DOWNED_ANIMS
+	if want_downed and not _downed_col_on:
+		if not _downed_col_pending:
+			_downed_col_pending = true
+			_downed_col_wait = downed_col_delay
+		_downed_col_wait -= delta
+		if _downed_col_wait <= 0.0:
+			_downed_col_pending = false
+			_set_downed_collision(true)
+	elif not want_downed:
+		_downed_col_pending = false
+		if _downed_col_on:
+			_set_downed_collision(false)
 
 	match _state:
 		State.IDLE:
@@ -157,6 +186,14 @@ func _physics_process(delta: float) -> void:
 			_wait_left -= delta
 			if _try_attack_player():
 				pass
+			elif _player_in_attack_range():
+				# 攻击冷却中：停在原地等CD，不再往前顶（2026-12-17 修复"怪物推着玩家走"——
+				# 怪物物理上不碰玩家，走进玩家身体后玩家被自己的碰撞规则往外挤=看着像被推）
+				velocity.x = 0.0
+				_dir = signf(_player.global_position.x - global_position.x)
+				if _dir == 0.0:
+					_dir = 1.0
+				_apply_facing()
 			elif is_on_wall():
 				_dir = -_dir
 				_apply_facing()
@@ -248,11 +285,23 @@ func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null) -> 
 			_set_knockback_event(push_dir, knockback_kick * kb_frames_hit2 / SPINE_FPS, "hit2")
 			_enter_hit("hit2")
 		"laifu":
-			_set_knockback_event(push_dir, knockback_laifu * kb_frames_hit2 / SPINE_FPS, "hit2")
-			_enter_hit("hit2")
+			# 概率倒地（2026-12-17 用户定）：中=hit3 倒地套（击退帧数也按 hit3 算），没中=hit2 普通受击
+			if randf() < laifu_knockdown_chance:
+				_set_knockback_event(push_dir, knockback_laifu * kb_frames_hit3 / SPINE_FPS, "hit3")
+				_enter_hit("hit3")
+				_log("来福枪触发倒地（概率 %.0f%%）" % (laifu_knockdown_chance * 100.0))
+			else:
+				_set_knockback_event(push_dir, knockback_laifu * kb_frames_hit2 / SPINE_FPS, "hit2")
+				_enter_hit("hit2")
 		"juji":
-			_set_knockback_event(push_dir, knockback_juji * kb_frames_hit3 / SPINE_FPS, "hit3")
-			_enter_hit("hit3")
+			# 同上：概率倒地（2026-12-17 用户定）
+			if randf() < juji_knockdown_chance:
+				_set_knockback_event(push_dir, knockback_juji * kb_frames_hit3 / SPINE_FPS, "hit3")
+				_enter_hit("hit3")
+				_log("狙击枪触发倒地（概率 %.0f%%）" % (juji_knockdown_chance * 100.0))
+			else:
+				_set_knockback_event(push_dir, knockback_juji * kb_frames_hit2 / SPINE_FPS, "hit2")
+				_enter_hit("hit2")
 		_:
 			_set_knockback_frames(push_dir, knockback_jinzhan, kb_frames_hit1)
 			_enter_hit("hit1")
@@ -311,7 +360,6 @@ func _enter_idle() -> void:
 	velocity.x = 0.0
 	_kb_speed = 0.0
 	_kb_mode = 0
-	_set_downed_collision(false)  # 兜底恢复站立碰撞体
 	_play("idle", true)
 	_apply_facing()
 
@@ -357,30 +405,30 @@ func _enter_hit(anim: String) -> void:
 	_play(anim, false)
 	if anim == "hit3":
 		_downed_left = downed_max_time  # 只有 hit3 倒地：倒地连击保护计时开始（2026-12-15）
-		_set_downed_collision(true)     # 倒地碰撞体：变低变长
+		# 倒地碰撞体由 _physics_process 对账延迟切换（2026-12-17）
 
 
 ## 倒地碰撞体切换（2026-12-16 改矩形）：on=true 换成躺倒矩形（想多扁都行），false 恢复站立胶囊
 ## 矩形的 size 会被 CollisionShape2D 节点缩放（1.91, 2.16）放大，所以设置时除以缩放，保证检查器里填的=世界像素
-## ⚠️ 必须用 set_deferred：本函数在命中信号（物理刷新中）被调用，直接改 shape/position 会报错（2026-12-16 修）
+## ⚠️ 必须用 set_deferred：本函数可能在命中信号（物理刷新中）被调用，直接改 shape/position 会报错（2026-12-16 修）
 func _set_downed_collision(on: bool) -> void:
+	_downed_col_on = on
 	if on:
 		var sx: float = maxf(absf(_col.scale.x), 0.001)
 		var sy: float = maxf(absf(_col.scale.y), 0.001)
 		_down_rect.size = Vector2(downed_col_length / sx, downed_col_thick / sy)
 		_col.set_deferred("shape", _down_rect)
 		_col.set_deferred("rotation", 0.0)
-		_col.set_deferred("position", Vector2(_col.position.x, downed_col_y))
+		_col.set_deferred("position", Vector2(downed_col_x, downed_col_y))
 	else:
 		_col.set_deferred("shape", _stand_shape)
 		_col.set_deferred("rotation", 0.0)
-		_col.set_deferred("position", Vector2(_col.position.x, _stand_y))
+		_col.set_deferred("position", Vector2(_stand_x, _stand_y))
 
 
 ## 倒地中再受击：hit4 播一次（不循环），每次受击都从头重播（2026-12-16 用户定）；起身由 _downed_left 计时器强制
 func _enter_hit4() -> void:
 	_state = State.HIT
-	_set_downed_collision(true)  # 倒地连击期间保持躺倒碰撞
 	if _play_check("hit4"):
 		# set_animation 每次都会新建播放条目 → 同名也能从头重播，不用等播完
 		sprite.get_animation_state().set_animation("hit4", false, 0)
@@ -392,7 +440,6 @@ func _enter_getup() -> void:
 	_kb_speed = 0.0
 	_kb_mode = 0
 	velocity.x = 0.0
-	_set_downed_collision(false)  # 起身恢复站立碰撞体
 	if not _play_check("getup"):
 		_enter_idle()  # 没有 getup 动画就兜底直接回待机
 		return
@@ -403,7 +450,6 @@ func _enter_getup() -> void:
 
 func _enter_dead() -> void:
 	_state = State.DEAD
-	_set_downed_collision(false)  # 死亡恢复站立碰撞体（防止倒地中死亡卡着横胶囊）
 	# 不清 velocity.x：死亡位移速度由事件窗口驱动（2026-12-15）
 	_play("dead", false)
 	_log("死亡")
@@ -432,6 +478,17 @@ func _player_in_sight() -> bool:
 	var dx: float = absf(_player.global_position.x - global_position.x)
 	var dy: float = absf(_player.global_position.y - global_position.y)
 	return dx <= notice_range and dy <= 120.0
+
+
+## 玩家是否已在攻击距离内（不管冷却好没好）：追击到这里就停步，防止走进玩家身体把它挤走（2026-12-17）
+func _player_in_attack_range() -> bool:
+	if _player == null:
+		return false
+	if _player.has_method("is_dead") and _player.is_dead():
+		return false
+	var dx: float = absf(_player.global_position.x - global_position.x)
+	var dy: float = absf(_player.global_position.y - global_position.y)
+	return dx <= attack_range and dy <= 80.0
 
 
 func _play(anim: String, loop: bool) -> void:

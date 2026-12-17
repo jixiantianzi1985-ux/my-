@@ -222,6 +222,7 @@ var _melee_box_damage := 12
 ## 投掷物场景（占位弹道，战斗闭环时扩展伤害）
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
 const BULLET_SCENE := preload("res://scenes/bullet.tscn")  # 枪械子弹（2026-12-14）
+const Fx = preload("res://scripts/fx.gd")  # 特效触发口（命中火花/扬尘等，2026-12-17）
 
 ## 枪口火光特效场景（冲锋枪开火用，2026-12-12 用户自制）
 const QIANGHUO_SCENE := preload("res://scenes/qianghuo01.tscn")
@@ -683,6 +684,7 @@ func _enter_land() -> void:
 	# 滞空时间 <land_anim_threshold 用 jumpdonwn1，否则用 jumpdonwn2
 	# jumping→落地动画瞬间切换（缓动=0，不做融合），落地更干脆
 	_set_base("jumpdonwn1" if air_time < land_anim_threshold else "jumpdonwn2", false, 0.0)
+	Fx.play(get_parent(), "dust", global_position)  # 落地扬尘（2026-12-17；位置=脚下原点）
 	_log("状态: LAND (滞空 %.2fs)" % air_time)
 
 
@@ -694,6 +696,7 @@ func _enter_roll(dir: float) -> void:
 	roll_dir = int(sign(dir)) if dir != 0 else face
 	_clear_upper()
 	_set_base("roll", false)
+	Fx.play(get_parent(), "dust", global_position)  # 翻滚扬尘（2026-12-17）
 	_log("状态: ROLL (方向 %d, 无敌 %.2fs)" % [roll_dir, roll_invincible_time])
 
 
@@ -971,6 +974,8 @@ func _on_melee_box_hit(body: Node) -> void:
 		return  # 本段挥击已经命中过这只
 	_melee_hit_ids.append(id)
 	body.take_hit(_melee_box_weapon, _melee_box_damage, global_position.x)
+	# 命中火花（2026-12-17）：位置=怪物躯干（怪物原点在脚底，上移 50 到胸口），方向=人物朝向
+	Fx.play(get_parent(), "hit_spark", body.global_position + Vector2(0, -50), Vector2(float(face), 0.0))
 
 
 ## 枪口火光：显示+重播粒子+重置倒计时；位置方向在 _physics_process 里每帧跟 point_attack 骨骼

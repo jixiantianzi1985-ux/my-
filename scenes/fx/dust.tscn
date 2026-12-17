@@ -1,0 +1,36 @@
+[gd_scene format=3 uid="uid://imclrj8a6emi"]
+
+[ext_resource type="Texture2D" uid="uid://be83cqdkivr1e" path="res://图片文件/特效/puff01.png" id="1_puff"]
+[ext_resource type="Script" path="res://scripts/fx_one_shot.gd" id="2_script"]
+
+[sub_resource type="Gradient" id="Gradient_1"]
+colors = PackedColorArray(0.75, 0.7, 0.65, 0.55, 0.75, 0.7, 0.65, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_1"]
+gradient = SubResource("Gradient_1")
+
+[sub_resource type="ParticleProcessMaterial" id="PPM_1"]
+particle_flag_disable_z = true
+direction = Vector3(0, -1, 0)
+spread = 70.0
+initial_velocity_min = 40.0
+initial_velocity_max = 120.0
+gravity = Vector3(0, -30, 0)
+damping_min = 100.0
+damping_max = 200.0
+scale_min = 0.6
+scale_max = 1.4
+color_ramp = SubResource("GradientTexture1D_1")
+
+[node name="Dust" type="Node2D" unique_id=1354399635]
+script = ExtResource("2_script")
+
+[node name="GPUParticles2D" type="GPUParticles2D" parent="." unique_id=777466406]
+emitting = false
+local_coords = true
+one_shot = true
+texture = ExtResource("1_puff")
+lifetime = 0.7
+explosiveness = 0.6
+visibility_rect = Rect2(-300, -300, 600, 600)
+process_material = SubResource("PPM_1")

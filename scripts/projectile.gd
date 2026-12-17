@@ -6,6 +6,8 @@
 ## 所以出生时先关闭碰撞，检测是否卡墙：卡墙就往飞行反方向（朝人物）逐步退出来，再开碰撞。
 extends Area2D
 
+const Fx = preload("res://scripts/fx.gd")  # 特效触发口（命中火花/打墙火星，2026-12-17）
+
 var velocity := Vector2.ZERO
 var grav: float = ProjectSettings.get_setting("physics/2d/default_gravity")
 var _ignore: PhysicsBody2D = null
@@ -64,4 +66,8 @@ func _on_body_entered(body: Node) -> void:
 		# 命中怪物：击退方向参考=投掷者位置（2026-12-14 战斗闭环）
 		var src_x: float = _ignore.global_position.x if _ignore != null else global_position.x
 		body.take_hit(weapon_id, damage, src_x)
+		Fx.play(get_parent(), "hit_spark", global_position, velocity.normalized())  # 命中火花：朝飞行方向喷（2026-12-17）
+	else:
+		# 打墙：火星朝投掷物飞来方向溅（反方向）
+		Fx.play(get_parent(), "wall_spark", global_position, -velocity.normalized())
 	queue_free()  # 销毁：命中消失
