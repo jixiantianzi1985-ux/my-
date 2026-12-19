@@ -71,6 +71,11 @@ extends CharacterBody2D
 @export var fast_speed := 700.0
 ## 奔跑换方向宽限（秒）：方向键全松开的时长超过它才退出奔跑；换方向那几帧的空档不会打断奔跑
 @export var runfast_dir_grace := 0.15
+## 掉落判定宽限（秒）：离地持续超过它才判定为掉落；瞬间离地（斜坡抖动等）不触发掉落状态
+@export var fall_grace := 0.1
+
+## 离地计时（秒）：在地面清零，离地持续累计
+var _floor_lost_time := 0.0
 ## 贴地吸附距离（像素）：默认只有 1px，高速移动滚过瓦片凹凸会被颠飞打断动作；调大后小凹凸贴着走，真悬崖照样掉
 @export var floor_snap := 16.0
 ## 下蹲碰撞体总高（世界像素，2026-12-16）：下蹲时胶囊压到这个高度，起身自动还原站立高度
@@ -274,6 +279,8 @@ var _crouch_attacking := false    # 近战下蹲攻击播放中（播完前点�
 
 func _ready() -> void:
 	floor_snap_length = floor_snap  # 贴地吸附：防高速滚过瓦片凹凸被颠飞（默认仅 1px）
+	# 蹭到坡顶顶点时引擎偶尔给出"墙"法线，开着会把速度清零卡死（2026-12-20 无头测试实锤）
+	floor_block_on_wall = false
 	add_to_group("player")  # 怪物/系统靠这个组找到玩家（2026-12-14）
 	collision_mask = 3  # 平时撞世界(层1)+怪物(层2)；翻滚时 _physics_process 会改成 1 穿怪（2026-12-14）
 	hp = max_hp
@@ -443,7 +450,7 @@ func _physics_process(delta: float) -> void:
 			_state_runfast(dir, delta)
 		State.KICK:
 			velocity.x = 0.0
-			if not is_on_floor():
+			if _floor_gone():
 				_enter_jumping()
 		State.CROUCH:
 			_state_crouch()
@@ -458,6 +465,13 @@ func _physics_process(delta: float) -> void:
 			velocity.x = move_toward(velocity.x, 0.0, hurt_friction * delta)
 
 	move_and_slide()
+
+	# 离地宽限计时：掉落判定不用 is_on_floor() 的瞬时结果，
+	# 要求持续离地 fall_grace 秒才算（2026-12-20 用户定，防斜坡/接缝抖动误判）
+	if is_on_floor():
+		_floor_lost_time = 0.0
+	else:
+		_floor_lost_time += delta
 
 	# 朝向翻转：角色原图面朝左，朝右时水平镜像
 	match state:
@@ -533,8 +547,8 @@ func _state_normal(dir: float) -> void:
 			_enter_charge()
 		else:
 			_enter_kick()
-	elif not is_on_floor():
-		_enter_jumping()  # 走出平台边缘自然下落
+	elif _floor_gone():
+		_enter_jumping()  # 走出平台边缘自然下落（宽限后）
 
 	# 开火：只在待机/移动时融合，其他动作不融合
 	# 近战武器：左键=连击（整体播放 fire1→fire2→fire3，不再融合，2026-12-08 新规则），不走开火CD
@@ -632,7 +646,7 @@ func _state_runfast(dir: float, delta: float) -> void:
 			return
 	else:
 		_runfast_no_dir = 0.0
-	if not is_on_floor():
+	if _floor_gone():
 		_enter_jumping()
 
 
@@ -668,12 +682,17 @@ func _enter_jumpup() -> void:
 	_log("状态: JUMP_UP")
 
 
-## 进入滞空：默认从这一刻重新计滞空时间；
+## 离地是否已超过宽限：true 才允许进入掉落状态（2026-12-20）
+func _floor_gone() -> bool:
+	return _floor_lost_time >= fall_grace
+
+
+## 进入滞空：默认从真正离地那一刻计滞空时间（含宽限期，落地动画时长判断更准）；
 ## keep_air_time=true 时保留已累计的滞空时间（翻滚跌落用——翻滚期间在空中的时间也算）
 func _enter_jumping(keep_air_time := false) -> void:
 	state = State.JUMPING
 	if not keep_air_time:
-		air_time = 0.0  # 滞空计时从真正离地这一刻开始
+		air_time = _floor_lost_time  # 滞空计时从真正离地这一刻开始（含宽限期）
 	_clear_upper()
 	_set_base("jumping", false)  # 播一次后停在最后一帧
 	_log("状态: JUMPING")
@@ -832,7 +851,7 @@ func _state_crouch() -> void:
 	if not Input.is_action_pressed("crouch"):
 		_enter_normal()  # 松开S起身
 		return
-	if not is_on_floor():
+	if _floor_gone():
 		_enter_jumping()  # 下蹲时平台塌了等情况
 		return
 
@@ -1183,7 +1202,7 @@ func _enter_charge() -> void:
 ## 蓄力中：站住不动；松开右键=释放蓄力攻击（jinzhan/attack2 播一次，播完回正常）
 func _state_charge() -> void:
 	velocity.x = 0.0
-	if not is_on_floor():
+	if _floor_gone():
 		_enter_jumping()  # 蓄力时脚下塌了
 		return
 	if not Input.is_action_pressed("kick"):
@@ -1262,8 +1281,8 @@ func _state_fishing(delta: float) -> void:
 	if Input.is_action_just_pressed("ui_accept") or Input.is_action_just_pressed("roll"):
 		_exit_fishing()
 		return
-	if not is_on_floor():
-		_exit_fishing()  # 脚下塌了直接收竿
+	if _floor_gone():
+		_exit_fishing()  # 脚下塌了直接收竿（宽限后）
 		return
 
 	match _fish_phase:

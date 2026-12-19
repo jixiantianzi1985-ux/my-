@@ -121,6 +121,8 @@ var _downed_col_wait := 0.0       # 延迟切换剩余秒数
 
 func _ready() -> void:
 	_hp = max_hp
+	# 同玩家：蹭到坡顶顶点不被偶发"墙"法线卡死（2026-12-20）
+	floor_block_on_wall = false
 	# 记录站立碰撞体（倒地切换/起身恢复用）
 	_stand_shape = _col.shape
 	_stand_x = _col.position.x

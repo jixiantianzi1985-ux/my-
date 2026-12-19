@@ -11,7 +11,7 @@ height = 100.0
 collision_layer = 2
 script = ExtResource("2_main")
 move_speed = 450.0
-max_hp = 6100
+max_hp = 500
 move_time_min = 2.0
 move_time_max = 5.0
 notice_range = 1020.0
@@ -27,7 +27,7 @@ downed_col_x = 6.66
 downed_col_delay = 0.15
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=55134013]
-position = Vector2(-22.945, -115.95)
+position = Vector2(-15, -110.00001)
 scale = Vector2(3.3, 2.31)
 shape = SubResource("CapsuleShape2D_body")
 

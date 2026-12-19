@@ -20,6 +20,8 @@ cd_juji = 0.8
 cd_shouqiang = 0.2
 melee_box_width = 200.0
 melee_box_offset = 180.0
+air_box_width = 400.0
+air_box_forward = 140.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=660588529]
 position = Vector2(0, -120)

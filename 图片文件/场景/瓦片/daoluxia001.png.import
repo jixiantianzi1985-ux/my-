@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cvia4pnu8kilr"
-path="res://.godot/imported/lu001.png-0fdf4fa6d8a20a9cf6561a4759d87831.ctex"
+uid="uid://ocn4quy6temj"
+path="res://.godot/imported/daoluxia001.png-5a9da773702bedb5edc141543a0283f1.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://图片文件/场景/瓦片/lu001.png"
-dest_files=["res://.godot/imported/lu001.png-0fdf4fa6d8a20a9cf6561a4759d87831.ctex"]
+source_file="res://图片文件/场景/瓦片/daoluxia001.png"
+dest_files=["res://.godot/imported/daoluxia001.png-5a9da773702bedb5edc141543a0283f1.ctex"]
 
 [params]
 
