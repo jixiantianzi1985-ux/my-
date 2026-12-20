@@ -29,7 +29,13 @@ extends CharacterBody2D
 ## 单次巡逻最长秒数
 @export var move_time_max := 3.0
 ## 发现玩家的水平距离（发现后朝玩家走）
+## 发现距离（像素，圆形半径）：玩家进入这个圆就被发现。2026-12-20 用户改：地形有起伏/以后有平台，
+## 不再用"水平+垂直"矩形判定，改欧氏距离圆（原点都在脚底，起伏地形上高度差天然算进距离里）
 @export var notice_range := 320.0
+## 警觉时间（秒，2026-12-20 用户定）：被玩家攻击后，发现距离翻倍持续这么久
+@export var alert_time := 5.0
+## 警觉时发现距离倍率（2026-12-20 用户定：翻倍）
+@export var alert_sight_mult := 2.0
 ## 攻击触发的水平距离
 @export var attack_range := 90.0
 ## 攻击冷却秒数
@@ -62,6 +68,19 @@ extends CharacterBody2D
 @export var knockback_dead := 200.0
 ## 倒地连击保护（秒）：从倒地起最多这么久强制 getup 起身
 @export var downed_max_time := 1.5
+## 打击感停顿（秒，2026-12-20 用户定）：任何攻击命中后【怪物自己】定住这么久（物理/动画冻结，闪白照常；
+## 玩家和全局时间不受影响——用户明确：只有怪物停顿）。连续命中刷新计时
+@export var hit_stop_time := 0.06
+## 冲锋枪（机枪）专属停顿（秒，2026-12-20 用户定）：射速快，单独给短停顿防把怪钉死
+@export var hit_stop_jiqiang := 0.02
+## 震屏强度（像素，2026-12-20 用户定）：来福枪命中
+@export var shake_laifu := 7.0
+## 震屏强度（像素）：狙击枪命中
+@export var shake_juji := 12.0
+## 震屏强度（像素）：近战三连击最后一击（fire3）命中
+@export var shake_fire3 := 9.0
+## 震屏强度（像素）：蓄力攻击（attack2）命中
+@export var shake_charge := 10.0
 ## 倒地碰撞体（2026-12-16 改用矩形，可任意压扁）：hit3/hit4 倒地期间生效，起身恢复站立胶囊
 ## 数值=世界像素（已自动抵消 CollisionShape2D 节点缩放），开"调试→显示碰撞形状"边跑边调
 ## 躺倒碰撞体水平长度（像素）
@@ -90,6 +109,7 @@ var _dir := -1.0              # 朝向/移动方向：-1=左 1=右
 var _hp := 0
 var _wait_left := 0.0         # 当前状态剩余秒数（待机等待/巡逻时长）
 var _attack_cd_left := 0.0
+var _alert_left := 0.0        # 警觉剩余秒数（被攻击后发现距离翻倍，2026-12-20）
 var _attack_hit_done := false  # 本次攻击是否已判定过命中（每次 _enter_attack 重置）
 var _flash_left := 0.0        # 闪白剩余秒数
 var _player: Node2D = null
@@ -141,17 +161,25 @@ func _ready() -> void:
 
 ## Spine 手动驱动 + 闪白计时
 func _process(delta: float) -> void:
-	sprite.update_skeleton(delta)
+	if _hit_stop_left > 0.0:
+		# 打击感停顿中：动画冻结（不推进骨骼），只走闪白反馈（2026-12-20）
+		_hit_stop_left -= delta
+	else:
+		sprite.update_skeleton(delta)
 	if _flash_left > 0.0:
 		_flash_left -= delta
 		sprite.modulate = Color(4, 4, 4, 1) if _flash_left > 0.0 else Color.WHITE
 
 
 func _physics_process(delta: float) -> void:
+	if _hit_stop_left > 0.0:
+		return  # 打击感停顿中：物理/移动/AI 全部冻结（计时在 _process 走）
 	if not is_on_floor():
 		velocity.y += ProjectSettings.get_setting("physics/2d/default_gravity", 980) * gravity_scale * delta
 	if _attack_cd_left > 0.0:
 		_attack_cd_left -= delta
+	if _alert_left > 0.0:
+		_alert_left -= delta
 	# 倒地碰撞体延迟切换（2026-12-17 用户定）：倒地动画开始 downed_col_delay 秒后才换躺倒矩形，
 	# 离开倒地立即恢复站立。每帧对账集中处理，任何状态切换路径都不会漏
 	var want_downed := _state == State.HIT and _base_anim() in DOWNED_ANIMS
@@ -242,13 +270,26 @@ func _physics_process(delta: float) -> void:
 
 ## 受击入口（战斗系统调用）：weapon_id=武器代号（jinzhan/laifu/juji/shouqiang/jiqiang/touzhi 等）
 ## source_x=攻击者的世界x坐标（算击退方向用；不传则用玩家位置）
-func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null) -> void:
+## tag=攻击细分标记（近战区分招式：fire3=三连击最后一击，charge=蓄力攻击；震屏用，2026-12-20）
+func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null, tag: String = "") -> void:
 	if _state == State.DEAD:
 		return
 	if _state == State.GETUP:
 		return  # 起身无敌，直到切换其他动画（2026-12-15 用户定）
 	_hp -= damage
 	_flash_left = 0.12  # 所有命中都闪白
+	_alert_left = alert_time  # 被打警觉：发现距离翻倍一段时间（2026-12-20 用户定）
+	# 打击感停顿：只定住自己，玩家照动（2026-12-20 用户定）；冲锋枪射速快用专属短停顿
+	_hit_stop_left = hit_stop_jiqiang if weapon_id == "jiqiang" else hit_stop_time
+	# 震屏：重攻击才震（2026-12-20 用户定：来福枪/狙击枪/三连击最后一击/蓄力攻击）
+	match weapon_id:
+		"laifu": _shake(shake_laifu)
+		"juji": _shake(shake_juji)
+		"jinzhan":
+			if tag == "fire3":
+				_shake(shake_fire3)
+			elif tag == "charge":
+				_shake(shake_charge)
 	# 击退方向=远离攻击者；攻击者和自己同x时朝背后飞
 	var sx: float = global_position.x
 	if source_x != null:
@@ -307,6 +348,19 @@ func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null) -> 
 		_:
 			_set_knockback_frames(push_dir, knockback_jinzhan, kb_frames_hit1)
 			_enter_hit("hit1")
+
+
+## 打击感停顿剩余秒数（2026-12-20 用户改：只定住怪物，玩家照动，不再冻结全局时间）
+var _hit_stop_left := 0.0
+
+
+## 震屏（2026-12-20）：找当前活动 Camera2D（挂着 camera_shake.gd）触发抖动；没挂脚本就静默跳过
+func _shake(strength: float) -> void:
+	if strength <= 0.0:
+		return
+	var cam := get_viewport().get_camera_2d()
+	if cam != null and cam.has_method("shake"):
+		cam.shake(strength)
 
 
 ## 帧窗口击退（hit1）：动画前 frames 帧内匀速位移
@@ -411,7 +465,7 @@ func _enter_hit(anim: String) -> void:
 
 
 ## 倒地碰撞体切换（2026-12-16 改矩形）：on=true 换成躺倒矩形（想多扁都行），false 恢复站立胶囊
-## 矩形的 size 会被 CollisionShape2D 节点缩放（1.91, 2.16）放大，所以设置时除以缩放，保证检查器里填的=世界像素
+## 数值=世界像素（代码里除了节点缩放——2026-12-20 缩放已删除，除 1 无影响，保留兼容）
 ## ⚠️ 必须用 set_deferred：本函数可能在命中信号（物理刷新中）被调用，直接改 shape/position 会报错（2026-12-16 修）
 func _set_downed_collision(on: bool) -> void:
 	_downed_col_on = on
@@ -474,12 +528,12 @@ func _try_attack_player() -> bool:
 	return false
 
 
+## 发现判定（2026-12-20 用户改）：圆形半径判定（地形起伏/平台兼容）；被打警觉期间半径翻倍
 func _player_in_sight() -> bool:
 	if _player == null:
 		return false
-	var dx: float = absf(_player.global_position.x - global_position.x)
-	var dy: float = absf(_player.global_position.y - global_position.y)
-	return dx <= notice_range and dy <= 120.0
+	var range_now := notice_range * (alert_sight_mult if _alert_left > 0.0 else 1.0)
+	return global_position.distance_to(_player.global_position) <= range_now
 
 
 ## 玩家是否已在攻击距离内（不管冷却好没好）：追击到这里就停步，防止走进玩家身体把它挤走（2026-12-17）

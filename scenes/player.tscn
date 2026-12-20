@@ -7,8 +7,8 @@
 [ext_resource type="Script" uid="uid://43860ur3uov3" path="res://scripts/daoguang_sprite.gd" id="5_dgscript"]
 
 [sub_resource type="CapsuleShape2D" id="CapsuleShape2D_body"]
-radius = 22.0
-height = 140.0
+radius = 46.2
+height = 242.9
 
 [node name="Player" type="CharacterBody2D" unique_id=1675623757]
 collision_layer = 4
@@ -25,7 +25,6 @@ air_box_forward = 140.0
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=660588529]
 position = Vector2(0, -120)
-scale = Vector2(2.1, 1.735)
 shape = SubResource("CapsuleShape2D_body")
 
 [node name="SpineSprite" type="SpineSprite" parent="." unique_id=478545406]

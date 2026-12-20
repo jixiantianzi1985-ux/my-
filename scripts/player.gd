@@ -78,6 +78,9 @@ extends CharacterBody2D
 var _floor_lost_time := 0.0
 ## 贴地吸附距离（像素）：默认只有 1px，高速移动滚过瓦片凹凸会被颠飞打断动作；调大后小凹凸贴着走，真悬崖照样掉
 @export var floor_snap := 16.0
+## 凸包贴地探测深度（像素）：越过向上凸的坡顶时身体被抛离地面（Godot 吸附此时不生效），
+## 从脚底向下探测这么深，有地面就贴回去，不当掉落；探测不到（真悬崖）才正常掉落
+@export var crest_probe := 48.0
 ## 下蹲碰撞体总高（世界像素，2026-12-16）：下蹲时胶囊压到这个高度，起身自动还原站立高度
 @export var crouch_col_height := 130.0
 ## 下蹲碰撞体中心高度（像素，负数=在角色脚下原点上方）
@@ -222,6 +225,7 @@ var _melee_box_offset := 60.0   # 判定框身前偏移（踢腿=kick_box_offset
 var _melee_hit_ids: Array = []  # 本段挥击已命中的怪物 instance_id
 var _melee_hit_left := 0.0      # 命中窗口剩余秒数（attack 事件帧开启，倒计时自动关）
 var _melee_box_weapon := "jinzhan"  # 当前判定框的武器类型（jinzhan=近战挥砍 / kick=踢腿，2026-12-14）
+var _melee_box_tag := ""             # 当前判定框的招式标记（fire3=三连击最后一击 / charge=蓄力攻击，震屏用，2026-12-20）
 var _melee_box_damage := 12
 
 ## 投掷物场景（占位弹道，战斗闭环时扩展伤害）
@@ -465,6 +469,7 @@ func _physics_process(delta: float) -> void:
 			velocity.x = move_toward(velocity.x, 0.0, hurt_friction * delta)
 
 	move_and_slide()
+	_crest_glue()  # 凸包贴地：越过向上凸的坡顶被抛离时贴回地面（2026-12-20）
 
 	# 离地宽限计时：掉落判定不用 is_on_floor() 的瞬时结果，
 	# 要求持续离地 fall_grace 秒才算（2026-12-20 用户定，防斜坡/接缝抖动误判）
@@ -685,6 +690,33 @@ func _enter_jumpup() -> void:
 ## 离地是否已超过宽限：true 才允许进入掉落状态（2026-12-20）
 func _floor_gone() -> bool:
 	return _floor_lost_time >= fall_grace
+
+
+## 凸包贴地（2026-12-20）：越过向上凸的坡顶时，速度沿旧坡向把身体抛离新地面，
+## Godot 自带 floor_snap 在"远离地面"方向不生效 → 滞空超宽限 → 误判掉落 → 落地动画锁操作
+## （用户实机"只要向上凸的地形都会卡"）。处理：上一帧还在地面、本帧离地、且处于地面状态
+## （非跳跃/滞空/死亡）时，从脚底向下探测 crest_probe 像素，有地面就瞬移贴回并清零垂直速度；
+## 探测不到说明是真悬崖，不干预。配合更大数值的 floor_snap 也无效——吸附机制本身不适用凸包
+func _crest_glue() -> void:
+	if is_on_floor() or _floor_lost_time > 0.0:
+		return  # 在地面上，或离地已超一帧（真跳跃/真掉落），不管
+	match state:
+		State.NORMAL, State.RUNFAST, State.ROLL, State.KICK, State.CROUCH, State.CHARGE, State.ATTACK, State.HURT:
+			pass
+		_:
+			return  # 跳跃/滞空/落地/钓鱼/死亡：不贴
+	if velocity.y < -400.0:
+		return  # 明显在大力向上飞（投掷击退等），不贴
+	var q := PhysicsRayQueryParameters2D.create(
+		global_position + Vector2(0.0, -4.0),  # 起点略高于脚底：站在地上时射线起点不在地面多边形内部（从内部出发打不到）
+		global_position + Vector2(0.0, crest_probe),
+		1  # 只撞世界层（层1），不撞怪物
+	)
+	var hit := get_world_2d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return  # 脚下 crest_probe 内没地面 = 真悬崖
+	global_position.y = (hit["position"] as Vector2).y
+	velocity.y = 0.0
 
 
 ## 进入滞空：默认从真正离地那一刻计滞空时间（含宽限期，落地动画时长判断更准）；
@@ -959,9 +991,10 @@ func _update_melee_hitbox() -> void:
 	_melee_box.position.x = _melee_box_offset * face
 
 
-func _melee_hitbox_on(weapon: String = "jinzhan", damage: int = -1, air: bool = false) -> void:
+func _melee_hitbox_on(weapon: String = "jinzhan", damage: int = -1, air: bool = false, tag: String = "") -> void:
 	_melee_hit_ids.clear()
 	_melee_box_weapon = weapon
+	_melee_box_tag = tag
 	_melee_box_damage = damage if damage >= 0 else dmg_jinzhan
 	# 判定框尺寸按攻击类型切换（2026-12-14/15）：踢腿=kick_box，跳跃攻击=air_box（上+前+下），近战=melee_box
 	if _melee_box_shape != null:
@@ -992,7 +1025,7 @@ func _on_melee_box_hit(body: Node) -> void:
 	if id in _melee_hit_ids:
 		return  # 本段挥击已经命中过这只
 	_melee_hit_ids.append(id)
-	body.take_hit(_melee_box_weapon, _melee_box_damage, global_position.x)
+	body.take_hit(_melee_box_weapon, _melee_box_damage, global_position.x, _melee_box_tag)
 	# 命中火花（2026-12-17）：位置=怪物躯干（怪物原点在脚底，上移 50 到胸口），方向=人物朝向
 	Fx.play(get_parent(), "hit_spark", body.global_position + Vector2(0, -50), Vector2(float(face), 0.0))
 
@@ -1144,7 +1177,13 @@ func _on_spine_event(_sp, _as, entry, event) -> void:
 	# （踢腿没有 attack 事件，仍走下面 KICK 分支的 start→end）
 	# 跳跃攻击用大判定框（上方+前方+下方，2026-12-15 用户定）
 	if ev_name == "attack":
-		_melee_hitbox_on("jinzhan", -1, _base_anim == "jinzhan/jumping_attack")
+		# 招式标记：三连击最后一击=fire3、蓄力释放=charge（怪物侧震屏用，2026-12-20）
+		var atk_tag := ""
+		if _base_anim == "jinzhan/fire3":
+			atk_tag = "fire3"
+		elif _base_anim == "jinzhan/attack2":
+			atk_tag = "charge"
+		_melee_hitbox_on("jinzhan", -1, _base_anim == "jinzhan/jumping_attack", atk_tag)
 		_melee_hit_left = melee_hit_duration
 		_log("攻击帧: 判定开 %.2fs%s" % [melee_hit_duration, "（空中大判定框）" if _base_anim == "jinzhan/jumping_attack" else ""])
 		return

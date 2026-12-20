@@ -4,14 +4,14 @@
 [ext_resource type="Script" uid="uid://c7n7yluds04jd" path="res://scripts/guaiwu001.gd" id="2_main"]
 
 [sub_resource type="CapsuleShape2D" id="CapsuleShape2D_body"]
-radius = 20.0
-height = 100.0
+radius = 66.0
+height = 231.0
 
 [node name="Guaiwu001" type="CharacterBody2D" unique_id=1796339341]
 collision_layer = 2
 script = ExtResource("2_main")
 move_speed = 450.0
-max_hp = 500
+max_hp = 2200
 move_time_min = 2.0
 move_time_max = 5.0
 notice_range = 1020.0
@@ -28,7 +28,6 @@ downed_col_delay = 0.15
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=55134013]
 position = Vector2(-15, -110.00001)
-scale = Vector2(3.3, 2.31)
 shape = SubResource("CapsuleShape2D_body")
 
 [node name="SpineSprite" type="SpineSprite" parent="." unique_id=555635604]
