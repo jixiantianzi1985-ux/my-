@@ -192,7 +192,7 @@ const COMBO_MIN_INTERVAL := 0.25
 ## 子弹方向修正（度）：子弹飞行方向和 point_attack 骨骼方向不一致时调这个（+逆时针/-顺时针）
 @export var bullet_rot_offset := 0.0
 ## 打印状态切换日志（调试时打开，平时关掉）
-@export var debug_log := true
+@export var debug_log := false  ## 调试日志：打印状态切换/攻击帧等。⚠️开着会在编辑器里造成100ms+卡顿，只在排查问题时开
 
 enum State { NORMAL, JUMP_UP, JUMPING, LAND, ROLL, RUNFAST, KICK, CROUCH, FISHING, CHARGE, ATTACK, HURT, DEAD }
 
@@ -360,7 +360,7 @@ func _physics_process(delta: float) -> void:
 		_invincible_left -= delta
 	# 无敌期间半透明闪烁（占位表现：翻滚无敌+受击后无敌都有，2026-12-14）
 	if state != State.DEAD:
-		sprite.modulate.a = 0.35 + 0.65 * absf(sin(Time.get_ticks_msec() * 0.025)) if _invincible_left > 0.0 else 1.0
+		sprite.modulate.a = 0.35 + 0.65 * absf(sin(Time.get_ticks_msec() * 0.025)) if _invincible_left > 0.0 and state != State.ROLL else 1.0  # 翻滚无敌不变透明（2026-12-20 用户定）
 	_update_melee_hitbox()  # 近战判定框跟随朝向（2026-12-14）
 	# 武器切换：滚轮上=上一把，滚轮下=下一把（钓鱼中滚轮=收竿退出）
 	if Input.is_action_just_pressed("switch_weapon_up") or Input.is_action_just_pressed("switch_weapon_down"):

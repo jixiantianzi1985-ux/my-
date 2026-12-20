@@ -98,7 +98,7 @@ extends CharacterBody2D
 ## spine 原图是否面朝左（和主角同规则）
 @export var sprite_faces_left := true
 ## 打印状态切换日志（调试时打开，平时关掉）
-@export var debug_log := true
+@export var debug_log := false  ## 调试日志：打印AI状态。⚠️开着会在编辑器里造成100ms+卡顿，只在排查问题时开
 
 enum State { IDLE, MOVE, ATTACK, HIT, GETUP, DEAD }
 const HIT_ANIMS := ["hit1", "hit2", "hit3"]
