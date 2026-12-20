@@ -10,14 +10,6 @@
 [ext_resource type="Script" uid="uid://b731a3o0tkjf4" path="res://scripts/map_generator.gd" id="10_mg"]
 [ext_resource type="Script" uid="uid://cpy07rv7c7etn" path="res://scripts/camera_shake.gd" id="11_shake"]
 
-[sub_resource type="GDScript" id="GDScript_0uac7"]
-script/source = "extends Node2D
-
-## 临时调试: 运行时显示碰撞框(看完后让AI移除)
-func _ready() -> void:
-	get_tree().debug_collisions_hint = true
-"
-
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_shang"]
 texture = ExtResource("7_shang")
 texture_region_size = Vector2i(1024, 256)
@@ -186,7 +178,6 @@ sources/2 = SubResource("TileSetAtlasSource_xia")
 script = ExtResource("5_xtira")
 
 [node name="word" type="Node2D" unique_id=1854449019]
-script = SubResource("GDScript_0uac7")
 
 [node name="TileMapLayer" type="TileMapLayer" parent="." unique_id=535985135]
 z_index = -2
@@ -214,7 +205,8 @@ qianghuo_lifetime = 1.0
 [node name="Camera2D" type="Camera2D" parent="." unique_id=370231582]
 physics_interpolation_mode = 1
 top_level = true
-position = Vector2(276, -260)
+position = Vector2(276, -80)
+zoom = Vector2(0.75, 0.75)
 limit_left = -8192
 limit_top = -800
 limit_right = 14336
@@ -228,11 +220,13 @@ script = ExtResource("4_host")
 
 [node name="PhantomCamera2D" type="Node2D" parent="." unique_id=1177554409 node_paths=PackedStringArray("follow_target")]
 top_level = true
-position = Vector2(276, -355)
+position = Vector2(276, -855)
 script = ExtResource("3_pcam")
 follow_mode = 2
 follow_target = NodePath("../Player")
+zoom = Vector2(0.75, 0.75)
 tween_resource = SubResource("Resource_1ys2y")
+follow_offset = Vector2(0, -500)
 follow_damping_value = Vector2(0.12, 0.12)
 lookahead_time = Vector2(0.35, 0.2)
 lookahead_max = true
