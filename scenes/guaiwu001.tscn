@@ -10,13 +10,13 @@ height = 231.0
 [node name="Guaiwu001" type="CharacterBody2D" unique_id=1796339341]
 collision_layer = 2
 script = ExtResource("2_main")
-move_speed = 450.0
+move_speed = 480.0
 max_hp = 2200
 move_time_min = 2.0
 move_time_max = 5.0
 notice_range = 820.0
 attack_range = 150.0
-attack_hit_range = 160.0
+attack_hit_range = 240.0
 knockback_jinzhan = 400.0
 knockback_kick = 800.0
 knockback_laifu = 1000.0

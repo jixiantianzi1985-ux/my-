@@ -11,7 +11,7 @@ extends CharacterBody2D
 ##   hit2/hit3 击退位移=动画 start→end 事件帧窗口（距离锁定不变：速度按窗口时长反算）
 ##   hit1 不变（仍前 kb_frames_hit1 帧匀速位移）
 ##   hit3 播完没再挨打→播 getup 起身→回待机；倒地期间再挨打→播 hit4（倒地连击），
-##   从倒地起最多 1.5 秒强制 getup；getup 期间无敌，直到切换其他动画
+##   从倒地起最多 1.5 秒强制 getup；getup 期间照扣血但不打断起身动画（2026-12-23 用户改：无敌→扣血）
 ##   （只有 hit3 是倒地；hit1/hit2 普通受击，播完直接回待机）
 ##   dead 死亡位移=start→end 事件帧窗口内匀速向后（替代原摩擦模式）
 ## Spine 注意：必须 set_update_mode(Manual) + 每帧 update_skeleton，否则和引擎自动推进叠加=2倍速
@@ -64,6 +64,8 @@ extends CharacterBody2D
 @export var laifu_knockdown_chance := 0.1
 ## 狙击枪命中触发倒地（hit3 整套）的概率（0~1，2026-12-17 用户定：没触发=普通受击 hit2）
 @export var juji_knockdown_chance := 0.7
+## 近战三连击最后一击（fire3）触发倒地（hit3 整套）的概率（0~1，2026-12-23 用户定：没触发=普通受击 hit1）
+@export var fire3_knockdown_chance := 0.3
 ## 死亡后位移速度（dead 动画 start→end 事件帧窗口内匀速，2026-12-15）
 @export var knockback_dead := 200.0
 ## 倒地连击保护（秒）：从倒地起最多这么久强制 getup 起身
@@ -258,7 +260,7 @@ func _physics_process(delta: float) -> void:
 					_enter_getup()
 		State.GETUP:
 			velocity.x = 0.0
-			# 起身期间无敌（take_hit 开头直接 return），getup 播完回待机
+			# 起身期间照扣血但不打断（take_hit 里扣血后 return），getup 播完回待机
 		State.DEAD:
 			# 死亡位移：dead 动画 start→end 事件窗口内匀速向后（2026-12-15 替代摩擦模式）
 			velocity.x = _kb_dir * _kb_speed
@@ -274,8 +276,6 @@ func _physics_process(delta: float) -> void:
 func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null, tag: String = "") -> void:
 	if _state == State.DEAD:
 		return
-	if _state == State.GETUP:
-		return  # 起身无敌，直到切换其他动画（2026-12-15 用户定）
 	_hp -= damage
 	_flash_left = 0.12  # 所有命中都闪白
 	_alert_left = alert_time  # 被打警觉：发现距离翻倍一段时间（2026-12-20 用户定）
@@ -310,6 +310,9 @@ func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null, tag
 		_kb_speed = 0.0  # start 事件时才给速度
 		_enter_dead()
 		return
+	# 起身期间照扣血（上面已扣），但不打断起身动画、不做击退/受击切换（2026-12-23 用户定：倒地后的无敌改成扣血，其他不变）
+	if _state == State.GETUP:
+		return
 	# 手枪/机枪永远只闪白不打断（倒地中也一样）
 	if weapon_id == "shouqiang" or weapon_id == "jiqiang":
 		return
@@ -322,8 +325,14 @@ func take_hit(weapon_id: String, damage: int = 10, source_x: Variant = null, tag
 		return
 	match weapon_id:
 		"jinzhan":
-			_set_knockback_frames(push_dir, knockback_jinzhan, kb_frames_hit1)  # hit1 前10帧位移（不变）
-			_enter_hit("hit1")
+			# 三连击最后一击（fire3）概率倒地（2026-12-23 用户定）：中=hit3 倒地套，没中=hit1 普通受击
+			if tag == "fire3" and randf() < fire3_knockdown_chance:
+				_set_knockback_event(push_dir, knockback_jinzhan * kb_frames_hit3 / SPINE_FPS, "hit3")
+				_enter_hit("hit3")
+				_log("三连击最后一击触发倒地（概率 %.0f%%）" % (fire3_knockdown_chance * 100.0))
+			else:
+				_set_knockback_frames(push_dir, knockback_jinzhan, kb_frames_hit1)  # hit1 前10帧位移（不变）
+				_enter_hit("hit1")
 		"kick":
 			_set_knockback_event(push_dir, knockback_kick * kb_frames_hit2 / SPINE_FPS, "hit2")
 			_enter_hit("hit2")

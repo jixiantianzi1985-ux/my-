@@ -191,6 +191,14 @@ const COMBO_MIN_INTERVAL := 0.25
 @export var qianghuo_rot_offset := 0.0
 ## 子弹方向修正（度）：子弹飞行方向和 point_attack 骨骼方向不一致时调这个（+逆时针/-顺时针）
 @export var bullet_rot_offset := 0.0
+## 弹壳向后抛出的水平初速度（像素/秒，±20%随机）
+@export var shell_speed_x := 150.0
+## 弹壳向上抛出的初速度（像素/秒，±20%随机）
+@export var shell_speed_y := 260.0
+## 弹壳存在时长（秒），到时间后淡出消失（最后0.3秒用于淡出）
+@export var shell_lifetime := 1.5
+## 来福枪抛壳时机（开火动画第几帧，30帧/秒）：杠杆上弹动作到这一帧弹壳才飞出；其他枪第1帧就抛
+@export var laifu_shell_frame := 18.0
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := false  ## 调试日志：打印状态切换/攻击帧等。⚠️开着会在编辑器里造成100ms+卡顿，只在排查问题时开
 
@@ -216,6 +224,7 @@ var _qh_hide_left := 0.0  # 停止发射后等粒子消散的倒计时（取所�
 var _invincible_left := 0.0  # 无敌剩余时间（翻滚时充值，2026-12-14）
 var hp := 0                  # 当前生命值（_ready 里=max_hp）
 var _hp_label: Label = null  # 血量占位显示（debug_hp_ui）
+var _ammo_label: Label = null  # 弹药占位显示（debug_hp_ui，正式UI以后换）
 
 ## 近战命中判定（2026-12-14 战斗闭环）：代码创建的 Area2D，前冲事件帧（start→end）期间开启
 ## 挥击瞬间的刀锋范围=攻击判定；每段挥击每只怪只命中一次
@@ -231,6 +240,14 @@ var _melee_box_damage := 12
 ## 投掷物场景（占位弹道，战斗闭环时扩展伤害）
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
 const BULLET_SCENE := preload("res://scenes/bullet.tscn")  # 枪械子弹（2026-12-14）
+const SHELL_SCENE := preload("res://scenes/zidanke.tscn")  # 弹壳（2026-12-22）
+## 会抛壳的武器→弹壳贴图（2026-12-22 用户定：手枪/机枪/狙击开火瞬间抛壳；来福第18帧抛壳，见 laifu_shell_frame）
+const SHELL_TEX := {
+	"shouqiang": "res://图片文件/子弹/shouqiangzidan.png",
+	"jiqiang": "res://图片文件/子弹/jiqiangzidan.png",
+	"juji": "res://图片文件/子弹/jujiqiangzidan.png",
+	"laifu": "res://图片文件/子弹/laifuzidan.png",
+}
 const Fx = preload("res://scripts/fx.gd")  # 特效触发口（命中火花/扬尘等，2026-12-17）
 
 ## 枪口火光特效场景（冲锋枪开火用，2026-12-12 用户自制）
@@ -259,6 +276,8 @@ var _hold_aim_target := Vector2.ZERO  # 出手瞬间的瞄准目标（保持期�
 var _throw_aim_hold_left := 0.0   # 投掷后瞄准骨骼保持的剩余时间
 var _fire_cd_left := 0.0          # 开火CD剩余时间（每把武器独立，见 cd_xxx 参数）
 var _track2_anim := ""            # 2号轨道最后播放的动画名（防止被打断的旧动画的完成事件误清新动画）
+var _ammo: Dictionary = {}        # 弹药库存：武器id -> 剩余子弹（2026-12-22；切枪各自保留）
+var _reloading := false           # 换弹夹中（不可打断但挨打照扣血；动画在2号轨道）
 # ============ 钓鱼状态变量 ============
 var _fish_phase: FishPhase = FishPhase.IDLE  # 钓鱼子阶段
 var _prev_weapon := 0             # 钓鱼前拿的武器（收竿时切回去）
@@ -366,10 +385,11 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_just_pressed("switch_weapon_up") or Input.is_action_just_pressed("switch_weapon_down"):
 		if state == State.FISHING:
 			_exit_fishing()
-		elif not [State.ATTACK, State.ROLL, State.RUNFAST, State.JUMP_UP, State.JUMPING, State.LAND, State.HURT, State.DEAD].has(state):  # 挥击/翻滚/奔跑/跳跃/受击/死亡不换武器
+		elif not _reloading and not [State.ATTACK, State.ROLL, State.RUNFAST, State.JUMP_UP, State.JUMPING, State.LAND, State.HURT, State.DEAD].has(state):  # 换弹/挥击/翻滚/奔跑/跳跃/受击/死亡不换武器
 			sprite.switch_weapon(-1 if Input.is_action_just_pressed("switch_weapon_up") else 1)
 			_refresh_upper_on_switch()
 			_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
+			_update_ammo_ui()  # 切枪刷新弹药显示（每把独立库存，2026-12-22）
 
 	# 钓鱼键：F（不在钓鱼=开始钓鱼；鱼护待机=重新抛竿；钓鱼中=收竿）
 	if Input.is_action_just_pressed("fish"):
@@ -818,13 +838,28 @@ func _create_hp_ui() -> void:
 	_hp_label.position = Vector2(20, 14)
 	_hp_label.add_theme_font_size_override("font_size", 28)
 	layer.add_child(_hp_label)
+	_ammo_label = Label.new()
+	_ammo_label.position = Vector2(20, 50)
+	_ammo_label.add_theme_font_size_override("font_size", 28)
+	layer.add_child(_ammo_label)
 	add_child(layer)
 	_update_hp_ui()
+	_update_ammo_ui()
 
 
 func _update_hp_ui() -> void:
 	if _hp_label != null:
 		_hp_label.text = "HP: %d / %d" % [hp, max_hp]
+
+
+## 弹药占位显示（2026-12-22；不用弹药的武器显示 --；换弹中提示）
+func _update_ammo_ui() -> void:
+	if _ammo_label == null or sprite == null:
+		return
+	if sprite.current_mag_size() > 0:
+		_ammo_label.text = "子弹: %d/%d%s" % [_ammo_left(), sprite.current_mag_size(), " 换弹中…" if _reloading else ""]
+	else:
+		_ammo_label.text = "子弹: --"
 
 
 func _enter_runfast() -> void:
@@ -919,11 +954,18 @@ func _crouch_melee_attack() -> void:
 
 
 func _fire() -> void:
+	if _reloading:
+		return  # 换弹夹中不能开火（2026-12-22）
 	# 开火叠加在 2 号轨道，缓动为 0（瞬间切入），不影响 base/upper
-	# 动画名按武器映射（机枪=fire1，来福枪/狙击=fire2，手枪=duanqiang/fire，见 WEAPONS 表）
+	# 动画名按武器映射（机枪=fire1，狙击=fire2，来福=fire3，手枪=duanqiang/fire，见 WEAPONS 表）
 	var anim: String = sprite.current_fire_anim()
 	if anim == "":
 		return  # 该武器没有开火动画（近战/鱼竿等）
+	# 弹药检查：弹匣打空→自动换弹夹（2026-12-22 用户定）
+	var wid: String = sprite.current_weapon_id()
+	if sprite.current_mag_size() > 0 and _ammo_left() <= 0:
+		_enter_reload()
+		return
 	if not sprite.has_animation(anim):
 		_log("开火动画不存在: %s（需要在 Spine 里导出）" % anim)
 		return
@@ -932,10 +974,40 @@ func _fire() -> void:
 	_fire_playing = true  # 标记开火动画播放中；播完回调里清零（连发武器靠它补下一发）
 	_fire_cd_left = _weapon_cd()  # 开火成功才重置CD；CD期间无法再次开火
 	# 冲锋枪专用枪口火光（2026-12-12）：节奏跟开火CD走（每发一次），不用单独CD
-	if sprite.current_weapon_id() == "jiqiang":
+	if wid == "jiqiang":
 		_play_qianghuo()
 	_spawn_bullet()
+	_eject_shell()  # 抛弹壳（2026-12-22）：开火动画第一帧=开火瞬间抛出
+	if sprite.current_mag_size() > 0:
+		_ammo[wid] -= 1
+		_update_ammo_ui()
 	_log("开火! (%s)" % anim)
+
+
+## 当前武器剩余弹药（首次访问自动按弹匣容量补满）
+func _ammo_left() -> int:
+	var wid: String = sprite.current_weapon_id()
+	if not _ammo.has(wid):
+		_ammo[wid] = sprite.current_mag_size()
+	return _ammo[wid]
+
+
+## 换弹夹（2026-12-22 用户定）：动画放2号轨道（上半身叠加层），
+## 移动/跳跃/受击都不会打断它，挨打照扣血；播完回调里补满弹药
+func _enter_reload() -> void:
+	var anim: String = sprite.current_reload_anim()
+	var wid: String = sprite.current_weapon_id()
+	if anim == "" or not sprite.has_animation(anim):
+		_ammo[wid] = sprite.current_mag_size()  # 没动画直接补满，不卡玩家
+		_update_ammo_ui()
+		_log("换弹夹动画不存在: %s（需要在 Spine 里导出），直接补满弹药" % anim)
+		return
+	_reloading = true
+	_fire_playing = false
+	_track2_anim = anim
+	sprite.play_track(anim, false, 2, 0.0)
+	_update_ammo_ui()  # 显示"换弹中…"
+	_log("换弹夹! (%s)" % anim)
 
 
 ## 枪械子弹生成（2026-12-14 战斗闭环）：出生=point_attack 骨骼位置；
@@ -951,6 +1023,26 @@ func _spawn_bullet() -> void:
 	var b = BULLET_SCENE.instantiate()
 	get_parent().add_child(b)
 	b.setup(pos, ang, bullet_speed, wid, _weapon_damage(wid), global_position.x, self)
+
+
+## 抛弹壳（2026-12-22 用户定）：手枪/机枪/狙击开火瞬间（动画第一帧）从 danke 骨骼位置抛出；
+## 来福枪延迟到开火动画第18帧（laifu_shell_frame）才抛——杠杆上弹动作到位弹壳才飞出。
+## 真实物理（RigidBody2D 受重力、撞世界层弹跳），shell_lifetime 秒后消失。
+func _eject_shell() -> void:
+	var wid: String = sprite.current_weapon_id()
+	if not SHELL_TEX.has(wid):
+		return  # 该武器不抛壳（近战/投掷/鱼竿）
+	var tex := load(SHELL_TEX[wid]) as Texture2D
+	# 来福枪：等到第18帧再抛（await 后读骨骼实时位置，正好跟上动画里弹壳飞出的时刻）
+	if wid == "laifu":
+		await get_tree().create_timer(laifu_shell_frame / 30.0).timeout
+		if not is_inside_tree():
+			return
+	var pos: Vector2 = sprite.bone_global_pos("danke", global_position + Vector2(-20 * face, -90))
+	var s = SHELL_SCENE.instantiate()
+	get_parent().add_child(s)
+	s.global_position = pos
+	s.setup(tex, float(face), shell_lifetime, shell_speed_x, shell_speed_y)
 
 
 ## 当前武器的单发伤害（读 dmg_xxx 参数）
@@ -1641,6 +1733,12 @@ func _on_anim_completed(_sprite, _anim_state, entry) -> void:
 		if fire_anim != "<empty>" and fire_anim == _track2_anim:
 			_track2_anim = ""
 			_fire_playing = false
+			if _reloading:
+				# 换弹夹动画播完→补满弹药（2026-12-22）
+				_reloading = false
+				_ammo[sprite.current_weapon_id()] = sprite.current_mag_size()
+				_update_ammo_ui()
+				_log("换弹完成: %d发" % sprite.current_mag_size())
 			# 长枪（changqiang组）开火结束→持枪动作平滑过渡（2026-12-08 用户要求，gun_fire_end_mix 可调）；
 			# 其他武器（近战三连击等）仍瞬间清空（无过渡，2026-12-07 用户要求）
 			var end_mix := 0.0

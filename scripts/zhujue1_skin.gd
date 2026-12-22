@@ -37,10 +37,10 @@ const AIM_BONE := "miaozhun"
 ## changqiang 组实测有 attack / attack2 / fire1 / fire2（2026-12-05 实测）
 const WEAPONS: Array[Dictionary] = [
 	{"id": "jinzhan",   "skin": "wuqi/jinzhan/futou01",     "anim": "jinzhan",    "attack": "jinzhan/attack",    "fire": "",                "auto": false, "idle": "jinzhan/idle", "move": "jinzhan/run", "move_back": "jinzhan/run"},
-	{"id": "jiqiang",   "skin": "wuqi/jiqiang/jiqiang01",   "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire1", "auto": true,  "attack2": "changqiang/attack2"},
-	{"id": "juji",      "skin": "wuqi/juji/juji01",         "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false, "attack2": "changqiang/attack2"},
-	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false, "attack2": "changqiang/attack2"},
-	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang", "attack": "duanqiang/attack",  "fire": "duanqiang/fire",  "auto": false, "attack2": "duanqiang/attack2"},
+	{"id": "jiqiang",   "skin": "wuqi/jiqiang/jiqiang01",   "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire1", "auto": true,  "attack2": "changqiang/attack2", "mag": 30, "reload": "changqiang/change1"},
+	{"id": "juji",      "skin": "wuqi/juji/juji01",         "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire2", "auto": false, "attack2": "changqiang/attack2", "mag": 8,  "reload": "changqiang/change1"},
+	{"id": "laifu",     "skin": "wuqi/laifu/laifu01",       "anim": "changqiang", "attack": "changqiang/attack", "fire": "changqiang/fire3", "auto": false, "attack2": "changqiang/attack2", "mag": 10, "reload": "changqiang/change2"},
+	{"id": "shouqiang", "skin": "wuqi/shouqiang/shouqiang01", "anim": "duanqiang", "attack": "duanqiang/attack",  "fire": "duanqiang/fire",  "auto": false, "attack2": "duanqiang/attack2", "mag": 15, "reload": "duanqiang/change"},
 	{"id": "touzhi",    "skin": "wuqi/touzhi/touzhi01",     "anim": "touzhi",     "attack": "touzhi/attack",     "fire": "touzhi/fire",      "auto": false, "idle": "touzhi/idle", "move": "gongyong/run", "throw": true},
 	{"id": "yugan",     "skin": "wuqi/yugan/yugan01",       "anim": "diaoyu",     "attack": "diaoyu/attack",     "fire": "",                "auto": false, "no_wheel": true},
 ]
@@ -101,6 +101,16 @@ func current_anim_group() -> String:
 ## 当前武器的开火动画名（空字符串=该武器没有开火动画）
 func current_fire_anim() -> String:
 	return WEAPONS[current_weapon]["fire"]
+
+
+## 当前武器弹匣容量（2026-12-22 用户定：手枪15/机枪30/狙击8/来福10；0=不用弹药）
+func current_mag_size() -> int:
+	return int(WEAPONS[current_weapon].get("mag", 0))
+
+
+## 当前武器换弹夹动画（上半身，2026-12-22：机枪/狙击=change1，来福=change2，手枪=duanqiang/change）
+func current_reload_anim() -> String:
+	return String(WEAPONS[current_weapon].get("reload", ""))
 
 
 ## 当前武器是否长按连发（true=冲锋枪类，按住左键重复开火；false=单击单发）
