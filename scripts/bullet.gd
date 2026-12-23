@@ -32,6 +32,8 @@ func _physics_process(delta: float) -> void:
 func _on_body_entered(body: Node) -> void:
 	if body == _ignore or body.is_in_group("player"):
 		return  # 忽略射手自己
+	if body.is_in_group("jump_platform"):
+		return  # 单向平台不挡子弹，直接穿过（2026-12-24 用户定）
 	if body.is_in_group("monster"):
 		body.take_hit(weapon_id, damage, source_x)
 		Fx.play(get_parent(), "hit_spark", global_position, velocity.normalized())  # 命中火花：朝子弹飞行方向喷（2026-12-17）

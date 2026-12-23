@@ -43,10 +43,31 @@ extends Node2D
 @export var back_decor_gap_min := 64.0
 ## 后层装饰：两件之间的最大间距（像素）
 @export var back_decor_gap_max := 384.0
+## 后层装饰：大件（≥1024宽）优先概率——每条放得下的平路段以此概率放一件大件，在平台生成【之前】执行（2026-12-24 用户定提高1024/2048出现率）
+@export var back_decor_large_chance := 0.4
 ## 后层装饰：底部往地里沉几像素（让根部扎进路面，更自然）
 @export var back_decor_sink := 8.0
 ## 后层装饰层节点路径
 @export var back_decor_layer_path: NodePath = "../BackDecorLayer"
+## 跳跃平台：每段够长的平路生成平台的概率（0=关闭）
+@export var platform_chance := 0.35
+## 跳跃平台：命中堆叠时，长(2048)在下面、短(1024)在上面的概率（短的不超出长的范围，层间距=platform_drop）
+@export var platform_stack_chance := 0.5
+## 跳跃平台：平台图底从路面位置向下沉入的像素（2026-12-24 用户定20：图底扎进路面下20px，
+## 台面=碰撞面露出在路面上方≈307px（图342高时），玩家跳跃≈308勉强够到——再调小台面就跳不上去了；堆叠时每层图底再向上100）
+@export var platform_drop := 20.0
+## 堆叠时小平台(1024)图底从大平台(2048)台面【向下】扎入的像素（2026-12-24 用户定20：和大平台扎路面同一逻辑，层差≈307px=跳跃极限内）
+@export var platform_stack_gap := 20.0
+## 跳跃平台：碰撞框从图顶下移的像素（2026-12-24 用户定15）
+@export var platform_col_drop := 15.0
+## 跳跃平台：碰撞框厚度（像素，单向碰撞——下面跳得上去、上面站得住、水平走不挡路）
+@export var platform_col_thick := 24.0
+## 平台物品：每个平台刷随机物品的概率（暂用宽度64的图占位，以后换正式物品）
+@export var platform_item_chance := 0.7
+## 平台物品：每个平台最多刷几个
+@export var platform_item_max := 2
+## 平台层节点路径（不存在会自动创建，z=-3在道路后方）
+@export var platform_layer_path: NodePath = "../PlatformLayer"
 
 const TW := 1024  ## 瓦片宽
 const TH := 256   ## 瓦片高
@@ -98,6 +119,8 @@ const UPPER_DECOR := [
 const BACK_DECOR_DIR := "res://图片文件/场景/道路后层图"
 ## ≤此宽度的后层装饰可刷在全地形（含坡道，2026-12-20 用户定：64/128/256全地形，大件只刷平路）
 const BACK_DECOR_ALL_TERRAIN_MAX_W := 256
+## 跳跃平台图文件夹名（宽度→文件夹）：1024/2048平台（2026-12-24）
+const PLATFORM_DIRS := { 1024: "宽度1024平台", 2048: "宽度2048平台" }
 
 var _rng := RandomNumberGenerator.new()
 var _ground: TileMapLayer
@@ -107,6 +130,9 @@ var _col_kind: Array = []   ## 每列内容：{"type":"flat","level":int} 或 {"
 var _base_row := 0          ## 填充底线所在网格行
 var _back_decor_lib: Dictionary = {}  ## 后层装饰库：宽度px -> Texture2D数组（首次生成时加载）
 var _placed_intervals: Array = []     ## 已放装饰的x区间(Vector2=x0,x1)，防重叠
+var _platform_lib: Dictionary = {}    ## 平台贴图库：宽度px(1024/2048) -> Texture2D数组
+var _platform_intervals: Array = []   ## 已放一层平台的x区间（同层防重叠；上下堆叠不算重叠）
+var _platform_layer: Node2D = null    ## 平台层缓存：首次创建时父节点正忙只能 deferred 入树，靠缓存复用防重复建层
 
 
 func _ready() -> void:
@@ -125,6 +151,8 @@ func generate() -> void:
 	_upper.clear()
 	_place_ground()
 	_place_upper()
+	_place_large_decor()  # 大件装饰(≥1024)最先放：平台覆盖约7成路面，平台之后大件找不到空档（2026-12-24 用户要求提高1024/2048出现率）
+	_place_platforms()    # 平台其次（功能性地形优先于小装饰），避开大件装饰；小装饰最后避开平台和一切（平台和装饰不重叠）
 	_place_back_decor()
 	_build_collision()
 	_move_actors()
@@ -136,7 +164,7 @@ func generate() -> void:
 ## 纹理预热（2026-12-20，治"跑一段卡一下"）：贴图首次进入视野才上传显卡，
 ## 大图上传=峰值帧100ms+。开局把全部装饰贴图缩微到镜头前渲染3帧，强制提前上传。
 func _warm_textures() -> void:
-	if _back_decor_lib.is_empty():
+	if _back_decor_lib.is_empty() and _platform_lib.is_empty():
 		return
 	var holder := Node2D.new()
 	holder.name = "_TexWarm"
@@ -149,6 +177,15 @@ func _warm_textures() -> void:
 			var sp := Sprite2D.new()
 			sp.texture = tex
 			sp.scale = Vector2(0.005, 0.005)  # 缩到几乎看不见，只为触发上传
+			sp.position = base + Vector2(x, 0)
+			holder.add_child(sp)
+			x += 12.0
+	# 平台大图也预热（2026-12-24：大图首次进视野才上传显卡=峰值卡顿，必须提前）
+	for pw in _platform_lib:
+		for tex in _platform_lib[pw]:
+			var sp := Sprite2D.new()
+			sp.texture = tex
+			sp.scale = Vector2(0.005, 0.005)
 			sp.position = base + Vector2(x, 0)
 			holder.add_child(sp)
 			x += 12.0
@@ -281,20 +318,55 @@ func _place_upper() -> void:
 			_upper.set_cell(Vector2i(c, srow + 1), SRC_UPPER, skirt[info["w"]][info["k"]])
 
 
+## 大件后层装饰（≥1024宽，2026-12-24）：在平台生成【之前】放——实测平台覆盖约7成路面，
+## 平台之后大件几乎找不到1024以上的连续空档。每条同级连续平路段按 back_decor_large_chance 概率放一件；
+## 平台生成时会避开已放装饰（_overlaps_placed），占用区间记录在 _placed_intervals
+func _place_large_decor() -> void:
+	var layer := get_node_or_null(back_decor_layer_path) as Node2D
+	if layer == null:
+		return
+	for ch in layer.get_children():
+		ch.queue_free()  # 重新生成时清空装饰层（本函数最先跑，清层放这里）
+	_load_back_decor_lib()
+	_placed_intervals.clear()
+	if _back_decor_lib.is_empty() or back_decor_large_chance <= 0.0:
+		return
+	var large: Array = _back_decor_lib.keys().filter(func(w): return int(w) >= 1024)
+	if large.is_empty():
+		return
+	var count := 0
+	var c := 0
+	while c < map_columns:
+		var info: Dictionary = _col_kind[c]
+		if info["type"] != "flat":
+			c += 1
+			continue
+		var level: int = info["level"]
+		var run_start := c
+		while c < map_columns and _col_kind[c]["type"] == "flat" and int(_col_kind[c]["level"]) == level:
+			c += 1
+		var run_len_px := float((c - run_start) * TW)
+		var fit: Array = large.filter(func(w): return float(w) <= run_len_px)
+		if fit.is_empty() or _rng.randf() > back_decor_large_chance:
+			continue
+		var w: int = fit[_rng.randi_range(0, fit.size() - 1)]
+		var px := _rng.randf_range(float(run_start * TW), float(c * TW) - float(w))
+		_spawn_decor(w, px, float(max_level - level) * TH, layer)
+		count += 1
+	print("大件装饰: %d件" % count)
+
+
 ## 后层装饰（2026-12-20 用户定）：图片按宽度分文件夹，随机刷在同高度的连续平路上，
 ## 底部对齐路面（图集2地形的上边缘），图层在道路后方（BackDecorLayer z=-3）
 func _place_back_decor() -> void:
 	var layer := get_node_or_null(back_decor_layer_path) as Node2D
 	if layer == null:
 		return
-	for ch in layer.get_children():
-		ch.queue_free()
 	_load_back_decor_lib()
 	if _back_decor_lib.is_empty() or back_decor_chance <= 0.0:
 		return
 	var widths := _back_decor_lib.keys()
 	widths.sort()
-	_placed_intervals.clear()
 	# 第一遍：找出所有"同级连续平路段"，逐段撒装饰（所有宽度）
 	var count := 0
 	var c := 0
@@ -313,7 +385,7 @@ func _place_back_decor() -> void:
 	print("后层装饰: %d件" % count)
 
 
-## 在一段连续平路（列[col0,col1)，同一高度）里随机撒装饰
+## 在一段连续平路（列[col0,col1)，同一高度）里随机撒装饰（大件已在 _place_large_decor 里先放了，这里主要撒中小件）
 func _scatter_in_run(col0: int, col1: int, level: int, widths: Array, layer: Node2D) -> int:
 	var surface_y := float(max_level - level) * TH
 	var x := float(col0 * TW)
@@ -324,19 +396,25 @@ func _scatter_in_run(col0: int, col1: int, level: int, widths: Array, layer: Nod
 			var fit: Array = widths.filter(func(w): return x + float(w) <= end_x)
 			if not fit.is_empty():
 				var w: int = fit[_rng.randi_range(0, fit.size() - 1)]
-				var pool: Array = _back_decor_lib[w]
-				var tex: Texture2D = pool[_rng.randi_range(0, pool.size() - 1)]
-				var sp := Sprite2D.new()
-				sp.texture = tex
-				# 水平居中于放置位，底部对齐路面并下沉 sink 像素
-				sp.position = Vector2(x + float(w) / 2.0, surface_y - tex.get_height() / 2.0 + back_decor_sink)
-				layer.add_child(sp)
-				_placed_intervals.append(Vector2(x, x + float(w)))
-				placed += 1
-				x += float(w) + _rng.randf_range(back_decor_gap_min, back_decor_gap_max)
-				continue
+				# 避开平台和已放装饰（2026-12-24 用户定：平台和装饰不能重叠）
+				if not _overlaps_platform(x, x + float(w)) and not _overlaps_placed(x, x + float(w)):
+					_spawn_decor(w, x, surface_y, layer)
+					placed += 1
+					x += float(w) + _rng.randf_range(back_decor_gap_min, back_decor_gap_max)
+					continue
 		x += 64.0
 	return placed
+
+
+## 放一件后层装饰：水平居中于x起点的w宽占位，底部对齐 surface_y 并下沉 back_decor_sink，记录占用区间
+func _spawn_decor(w: int, x: float, surface_y: float, layer: Node2D) -> void:
+	var pool: Array = _back_decor_lib[w]
+	var tex: Texture2D = pool[_rng.randi_range(0, pool.size() - 1)]
+	var sp := Sprite2D.new()
+	sp.texture = tex
+	sp.position = Vector2(x + float(w) / 2.0, surface_y - tex.get_height() / 2.0 + back_decor_sink)
+	layer.add_child(sp)
+	_placed_intervals.append(Vector2(x, x + float(w)))
 
 
 ## 第二遍：小件装饰（≤BACK_DECOR_ALL_TERRAIN_MAX_W）撒全地形（含坡道），底部对齐所在位置的路面高度
@@ -351,7 +429,8 @@ func _scatter_small_all_terrain(widths: Array, layer: Node2D) -> int:
 		if _rng.randf() < back_decor_chance:
 			var w: int = small[_rng.randi_range(0, small.size() - 1)]
 			var cx := x + float(w) / 2.0
-			if not _overlaps_placed(x, x + float(w)):
+			# 避开其他装饰，也避开平台（2026-12-24 用户定：平台和装饰不能重叠）
+			if not _overlaps_placed(x, x + float(w)) and not _overlaps_platform(x, x + float(w)):
 				var pool: Array = _back_decor_lib[w]
 				var tex: Texture2D = pool[_rng.randi_range(0, pool.size() - 1)]
 				var sp := Sprite2D.new()
@@ -375,6 +454,148 @@ func _overlaps_placed(x0: float, x1: float) -> bool:
 	return false
 
 
+## ============ 跳跃平台（2026-12-24）============
+## 平台=立在路面上的单向碰撞石墙：图底=路面+platform_drop(扎进路面下100px)，
+## 碰撞框在图顶再下移 platform_col_drop(15px)，台面露出在路面上方约227px（跳跃≈308可上）。
+## 单向碰撞（one_way）：从下面跳上去、站在上面不掉、水平走不挡路（没执行跳跃默认走大路）。
+## 斜坡：参考路面=平台范围内路面的最低点（y最大处），保证图底各处都扎进路面。
+## 堆叠：长(2048)在下、短(1024)在上（图底再向上100px，台面更高），短的x范围⊂长的。
+## ⚠️ 图层顺序（2026-12-24 用户定）：越上方的平台越靠后——上层 z=0、下层 z=1；物品 z=2 永远在所有平台前方
+## ⚠️ 平台和后层装饰不能重叠（2026-12-24 用户定；以后有例外用户会单独说）
+func _place_platforms() -> void:
+	var layer := _platform_layer
+	if layer == null or not is_instance_valid(layer):
+		layer = get_node_or_null(platform_layer_path) as Node2D
+	if layer == null:
+		# 场景里没有就自动建（z=-3 和后层装饰同层，道路后方）。
+		# ⚠️ _ready 链里父节点正忙，add_child 会被拒——deferred 入树；平台先挂上游离的 layer，入树时一起激活
+		layer = Node2D.new()
+		layer.name = "PlatformLayer"
+		layer.z_index = -5  # 平台全局z=-5/-4，物品=-3——图集2道路(-2)/图集1上层(-1)都在平台前面（2026-12-24 用户定）；⚠️内部z会叠加，-3时下层平台全局=-2会和道路撞车同层后画盖住道路
+		get_parent().add_child.call_deferred(layer)
+		_platform_layer = layer
+	for ch in layer.get_children():
+		ch.queue_free()
+	_load_platform_lib()
+	_load_back_decor_lib()  # 平台先于装饰生成（顺序对调后装饰库还没加载），物品占位图要用64宽库，先确保加载（幂等）
+	if _platform_lib.is_empty() or platform_chance <= 0.0:
+		return
+	_platform_intervals.clear()
+	var count := 0
+	var x := float(TW)  # 两端各留一列不刷
+	var end_x := float((map_columns - 1) * TW)
+	while x + 1024.0 <= end_x:
+		if _rng.randf() < platform_chance:
+			# 选宽度：右侧空间够才允许2048
+			var width_choices: Array = [1024]
+			if _platform_lib.has(2048) and x + 2048.0 <= end_x:
+				width_choices.append(2048)
+			var w: int = width_choices[_rng.randi_range(0, width_choices.size() - 1)]
+			# 平台避开同层平台，也避开已放的大件装饰（大件装饰先于平台生成，2026-12-24）
+			if not _overlaps_platform(x, x + float(w)) and not _overlaps_placed(x, x + float(w)):
+				# 参考路面=平台范围内路面的最低点（斜坡取低点）
+				var ref_y := _lowest_surface_y(x, x + float(w))
+				var bottom_y := ref_y + platform_drop  # 图底扎进路面下100px
+				if w == 2048 and _platform_lib.has(1024) and _rng.randf() < platform_stack_chance:
+					# 双层（2026-12-24 用户定）：长(2048)在下，短(1024)在上——短平台图底扎进【大平台台面】platform_stack_gap 像素，
+					# 和平台扎路面同一逻辑（层差=大墙高-gap-15≈307px，跳跃极限内）；短的x范围⊂长的
+					var sx := _rng.randf_range(x, x + float(w) - 1024.0)
+					var lower_walk: float = _create_platform(w, x + float(w) / 2.0, bottom_y, layer, false)
+					count += 1
+					_create_platform(1024, sx + 512.0, lower_walk + platform_stack_gap, layer, true)  # 返回值是台面y坐标，不能加进计数
+					count += 1
+				else:
+					_create_platform(w, x + float(w) / 2.0, bottom_y, layer, false)
+					count += 1
+				_platform_intervals.append(Vector2(x, x + float(w)))
+				x += float(w) + _rng.randf_range(128.0, 512.0)
+				continue
+		x += 64.0
+	print("跳跃平台: %d个" % count)
+
+
+## 建一个平台：StaticBody2D + 贴图 + 顶部单向碰撞框。
+## bottom_y=图底边的世界y（扎进路面）；碰撞面=图顶下移 platform_col_drop；upper=true 是堆叠的上层（z高一点盖住下层重叠区）
+func _create_platform(w: int, center_x: float, bottom_y: float, layer: Node2D, upper: bool) -> float:
+	var pool: Array = _platform_lib[w]
+	var tex: Texture2D = pool[_rng.randi_range(0, pool.size() - 1)]
+	var body := StaticBody2D.new()
+	body.collision_layer = 1  # 世界层：玩家mask=3能站；怪物mask=1也会站（one-way水平不挡，怪物不跳无所谓）
+	body.collision_mask = 0   # 平台自己不撞任何东西
+	body.add_to_group("jump_platform")  # 玩家 S+跳 穿透下落靠这个组识别（2026-12-24）
+	body.position = Vector2(center_x, bottom_y - tex.get_height() / 2.0)  # 贴图中心：底边对齐 bottom_y
+	var sp := Sprite2D.new()
+	sp.texture = tex
+	sp.z_index = 0 if upper else 1  # 越上方的平台越靠后（2026-12-24 用户定）；物品 z=2 永远最前
+	body.add_child(sp)
+	var col := CollisionShape2D.new()
+	var rect := RectangleShape2D.new()
+	rect.size = Vector2(float(w), platform_col_thick)
+	col.shape = rect
+	col.one_way_collision = true  # 单向：下穿得上、站得住、水平不挡
+	col.position = Vector2(0, -tex.get_height() / 2.0 + platform_col_drop + platform_col_thick / 2.0)
+	body.add_child(col)
+	layer.add_child(body)
+	# 平台上刷随机物品（行走面=碰撞面=图顶+platform_col_drop）
+	var walk_y := bottom_y - tex.get_height() + platform_col_drop
+	_place_platform_items(center_x, float(w), walk_y, layer)
+	return walk_y  # 返回台面y，堆叠的上层以它为基准
+
+
+## 平台面上随机刷物品（64宽占位图，底部对齐行走面）
+func _place_platform_items(center_x: float, w: float, walk_y: float, layer: Node2D) -> void:
+	if _rng.randf() > platform_item_chance:
+		return
+	var pool: Array = _back_decor_lib.get(64, [])
+	if pool.is_empty():
+		return
+	var n := _rng.randi_range(1, platform_item_max)
+	for i in range(n):
+		var tex: Texture2D = pool[_rng.randi_range(0, pool.size() - 1)]
+		var sp := Sprite2D.new()
+		sp.texture = tex
+		sp.z_index = 2  # 物品在平台图上方
+		var x := _rng.randf_range(center_x - w / 2.0 + 48.0, center_x + w / 2.0 - 48.0)
+		sp.position = Vector2(x, walk_y - tex.get_height() / 2.0)
+		layer.add_child(sp)
+
+
+## 检查x区间是否与已放平台重叠（同层防重叠；上下堆叠走专门分支不算重叠）
+func _overlaps_platform(x0: float, x1: float) -> bool:
+	for iv in _platform_intervals:
+		if x0 < iv.y and x1 > iv.x:
+			return true
+	return false
+
+
+## 平台范围内路面的最低点（y最大=最低；斜坡处取低点算平台位置，2026-12-24 用户定）
+func _lowest_surface_y(x0: float, x1: float) -> float:
+	var y := -INF
+	var x := x0
+	while x <= x1:
+		y = maxf(y, surface_y_at(x))
+		x += 64.0
+	return maxf(y, surface_y_at(x1))
+
+
+## 扫描平台图文件夹（宽度1024平台/宽度2048平台），只加载一次
+func _load_platform_lib() -> void:
+	if not _platform_lib.is_empty():
+		return
+	for w in PLATFORM_DIRS:
+		var sub := DirAccess.open(BACK_DECOR_DIR + "/" + PLATFORM_DIRS[w])
+		if sub == null:
+			continue
+		var arr: Array = []
+		for f in sub.get_files():
+			if f.ends_with(".png"):
+				var tex := load(BACK_DECOR_DIR + "/" + PLATFORM_DIRS[w] + "/" + f) as Texture2D
+				if tex:
+					arr.append(tex)
+		if not arr.is_empty():
+			_platform_lib[w] = arr
+
+
 ## 扫描后层装饰图文件夹，建立 宽度->贴图数组 的库（只加载一次）
 func _load_back_decor_lib() -> void:
 	if not _back_decor_lib.is_empty():
@@ -383,6 +604,8 @@ func _load_back_decor_lib() -> void:
 	if root_dir == null:
 		return
 	for dir_name in root_dir.get_directories():
+		if dir_name.contains("平台"):
+			continue  # 平台图走 _load_platform_lib，不进装饰库（2026-12-24）
 		var w := dir_name.replace("宽度", "").replace("图", "").to_int()
 		if w <= 0:
 			continue

@@ -197,8 +197,8 @@ const COMBO_MIN_INTERVAL := 0.25
 @export var shell_speed_y := 260.0
 ## 弹壳存在时长（秒），到时间后淡出消失（最后0.3秒用于淡出）
 @export var shell_lifetime := 1.5
-## 来福枪抛壳时机（开火动画第几帧，30帧/秒）：杠杆上弹动作到这一帧弹壳才飞出；其他枪第1帧就抛
-@export var laifu_shell_frame := 18.0
+## S+跳穿透平台后，该平台碰撞恢复的时间（秒）：太短会在平台中间被弹回台面（胶囊完全穿出台面约需0.46s），太长则短时间内跳不回这层
+@export var platform_drop_recover := 0.5
 ## 打印状态切换日志（调试时打开，平时关掉）
 @export var debug_log := false  ## 调试日志：打印状态切换/攻击帧等。⚠️开着会在编辑器里造成100ms+卡顿，只在排查问题时开
 
@@ -558,6 +558,12 @@ func _physics_process(delta: float) -> void:
 func _state_normal(dir: float) -> void:
 	velocity.x = _normal_move(dir)
 
+	# S+跳：站在单向平台上时穿透落到下一层（2026-12-24 用户定；站在大路上按=无效果，该干嘛干嘛）
+	if Input.is_action_just_pressed("ui_accept") and Input.is_action_pressed("crouch") and is_on_floor():
+		var plat := _standing_on_platform()
+		if plat != null:
+			_drop_through(plat)
+			return
 	if Input.is_action_pressed("crouch") and is_on_floor():
 		_enter_crouch()
 	elif Input.is_action_just_pressed("ui_accept") and is_on_floor():
@@ -710,6 +716,37 @@ func _enter_jumpup() -> void:
 ## 离地是否已超过宽限：true 才允许进入掉落状态（2026-12-20）
 func _floor_gone() -> bool:
 	return _floor_lost_time >= fall_grace
+
+
+## 脚下踩着的跳跃平台（jump_platform 组的 StaticBody2D；没踩着=null）
+## ⚠️ 用脚下点查询而不是 get_last_slide_collision——静止不动时没有滑动就拿不到 slide 碰撞，
+## 蹲久了 S+跳 会失效（2026-12-24 用户实机反馈）
+func _standing_on_platform() -> StaticBody2D:
+	if not is_on_floor():
+		return null
+	var q := PhysicsPointQueryParameters2D.new()
+	q.position = global_position + Vector2(0, 4)  # 玩家原点在脚底，探脚下4px
+	q.collision_mask = 1  # 世界层（平台碰撞层）
+	q.exclude = [self]
+	var hits := get_world_2d().direct_space_state.intersect_point(q, 4)
+	for h in hits:
+		var col = h["collider"]
+		if col != null and col.is_in_group("jump_platform"):
+			return col as StaticBody2D
+	return null
+
+
+## S+跳穿透平台（2026-12-24 用户定）：临时禁用该平台碰撞，玩家自然下落穿过，
+## platform_drop_recover 秒后恢复（必须够久——胶囊完全穿出台面约需0.46s，恢复早了会把玩家弹回台面）
+func _drop_through(plat: StaticBody2D) -> void:
+	for ch in plat.get_children():
+		if ch is CollisionShape2D:
+			ch.set_deferred("disabled", true)
+			_log("穿透平台下落")
+			await get_tree().create_timer(platform_drop_recover).timeout
+			if is_instance_valid(ch):
+				ch.disabled = false
+			return
 
 
 ## 凸包贴地（2026-12-20）：越过向上凸的坡顶时，速度沿旧坡向把身体抛离新地面，
@@ -918,6 +955,12 @@ func _state_crouch() -> void:
 	if not Input.is_action_pressed("crouch"):
 		_enter_normal()  # 松开S起身
 		return
+	# 蹲着按跳=穿透平台落到下一层（2026-12-24 用户定）
+	if Input.is_action_just_pressed("ui_accept") and is_on_floor():
+		var plat := _standing_on_platform()
+		if plat != null:
+			_drop_through(plat)
+			return
 	if _floor_gone():
 		_enter_jumping()  # 下蹲时平台塌了等情况
 		return
@@ -976,8 +1019,7 @@ func _fire() -> void:
 	# 冲锋枪专用枪口火光（2026-12-12）：节奏跟开火CD走（每发一次），不用单独CD
 	if wid == "jiqiang":
 		_play_qianghuo()
-	_spawn_bullet()
-	_eject_shell()  # 抛弹壳（2026-12-22）：开火动画第一帧=开火瞬间抛出
+	_spawn_bullet()  # 弹壳由开火动画的 paodanke 事件帧触发（2026-12-23，见 _on_spine_event）
 	if sprite.current_mag_size() > 0:
 		_ammo[wid] -= 1
 		_update_ammo_ui()
@@ -1025,19 +1067,15 @@ func _spawn_bullet() -> void:
 	b.setup(pos, ang, bullet_speed, wid, _weapon_damage(wid), global_position.x, self)
 
 
-## 抛弹壳（2026-12-22 用户定）：手枪/机枪/狙击开火瞬间（动画第一帧）从 danke 骨骼位置抛出；
-## 来福枪延迟到开火动画第18帧（laifu_shell_frame）才抛——杠杆上弹动作到位弹壳才飞出。
+## 抛弹壳（2026-12-23 用户定：改事件帧驱动）：由开火动画里的 paodanke 事件帧触发
+## （_on_spine_event 里接收），从 danke 骨骼位置抛出；时机由动画事件帧决定，代码不再写死帧数。
 ## 真实物理（RigidBody2D 受重力、撞世界层弹跳），shell_lifetime 秒后消失。
+## ⚠️ 开火动画里必须有 paodanke 事件帧，否则该武器永不抛壳
 func _eject_shell() -> void:
 	var wid: String = sprite.current_weapon_id()
 	if not SHELL_TEX.has(wid):
 		return  # 该武器不抛壳（近战/投掷/鱼竿）
 	var tex := load(SHELL_TEX[wid]) as Texture2D
-	# 来福枪：等到第18帧再抛（await 后读骨骼实时位置，正好跟上动画里弹壳飞出的时刻）
-	if wid == "laifu":
-		await get_tree().create_timer(laifu_shell_frame / 30.0).timeout
-		if not is_inside_tree():
-			return
 	var pos: Vector2 = sprite.bone_global_pos("danke", global_position + Vector2(-20 * face, -90))
 	var s = SHELL_SCENE.instantiate()
 	get_parent().add_child(s)
@@ -1259,11 +1297,16 @@ func _state_attack() -> void:
 func _on_spine_event(_sp, _as, entry, event) -> void:
 	if event == null:
 		return
-	if entry.get_track_index() != 0:
-		return
 	if not event.has_method("get_data") or event.get_data() == null:
 		return
 	var ev_name: String = event.get_data().get_event_name()
+	# 抛弹壳（2026-12-23 用户定：事件帧 paodanke 驱动）：开火动画在2号轨道，
+	# 必须在轨道过滤之前处理；时机由 Spine 动画里的 paodanke 事件帧决定（机枪/狙击/手枪第1帧、来福第18帧）
+	if ev_name == "paodanke":
+		_eject_shell()
+		return
+	if entry.get_track_index() != 0:
+		return
 	# 攻击帧：近战命中窗口开启，melee_hit_duration 秒后自动关
 	# 适用：fire1/2/3 连击、jumping_attack 跳跃攻击、attack2 蓄力释放、down_attack 下蹲攻击
 	# （踢腿没有 attack 事件，仍走下面 KICK 分支的 start→end）

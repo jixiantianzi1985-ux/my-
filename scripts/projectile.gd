@@ -62,6 +62,8 @@ func _physics_process(delta: float) -> void:
 func _on_body_entered(body: Node) -> void:
 	if body == _ignore or body.is_in_group("player"):
 		return  # 出手瞬间和玩家重叠，忽略自己
+	if body.is_in_group("jump_platform"):
+		return  # 单向平台不挡投掷物，直接穿过（2026-12-24 用户定，和子弹一致）
 	if body.is_in_group("monster"):
 		# 命中怪物：击退方向参考=投掷者位置（2026-12-14 战斗闭环）
 		var src_x: float = _ignore.global_position.x if _ignore != null else global_position.x
