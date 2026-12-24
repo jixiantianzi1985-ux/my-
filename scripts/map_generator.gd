@@ -10,6 +10,9 @@ extends Node2D
 ## - 同级连续平路上随机撒后层装饰图（图片文件/场景/道路后层图，按宽度分文件夹，底部对齐路面，z=-3在道路后方）
 ## - 生成后自动合并碰撞（高度表直接生成理想折线+凸峰圆角）、放置角色/怪、设置相机边界
 
+## 路面已完成，供前景按实际地势布置独立物件。
+signal road_built(width: float, spawn_x: float, height_at: Callable)
+
 ## 地图长度（列数，每列1024像素）
 @export var map_columns := 40
 ## 路面高度范围（每级=一块瓦片高256像素）
@@ -165,6 +168,7 @@ func generate() -> void:
 	_build_collision()
 	_move_actors()
 	_fit_camera()
+	road_built.emit(float(map_columns * TW), _spawn_x(), surface_y_at)
 	_warm_textures.call_deferred()  # 等场景装配完再预热（直接调用会撞"父节点正忙"被拒）
 	print("地图生成完成: %d列, 高度%d~%d, 种子%d" % [map_columns, min_level, max_level, _rng.seed])
 

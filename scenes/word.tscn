@@ -184,7 +184,8 @@ script = ExtResource("5_xtira")
 
 [node name="word" type="Node2D" unique_id=1854449019]
 
-[node name="CityParallax" parent="." instance=ExtResource("13_city")]
+[node name="CityParallax" parent="." node_paths=PackedStringArray("player") instance=ExtResource("13_city")]
+player = NodePath("../Player")
 
 [node name="StartStreet" parent="." instance=ExtResource("14_street")]
 position = Vector2(20480, 512)
@@ -264,3 +265,5 @@ position = Vector2(750, -355)
 
 [node name="Col0" type="CollisionPolygon2D" parent="MergedGround" unique_id=352133254]
 polygon = PackedVector2Array(-2052, 768, -1036, 514.74, -12, 258.74, 1012, 2.74, 1020, 0, 2036, 0, 2044, -1, 3068, 254.26, 4092, 510.26, 5116, 766.26, 5116, 772, -2052, 772)
+
+[connection signal="road_built" from="MapGenerator" to="CityParallax" method="place_foreground"]

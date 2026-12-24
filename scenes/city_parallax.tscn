@@ -3,7 +3,7 @@
 [ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/sky.png" id="tex_sky"]
 [ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/skyline.png" id="tex_city"]
 [ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/viaduct.png" id="tex_bridge"]
-[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/rails.png" id="tex_rails"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/uprights.png" id="tex_posts"]
 [ext_resource type="Script" path="res://scripts/city_parallax.gd" id="script_city"]
 
 [sub_resource type="Shader" id="Shader_haze"]
@@ -18,12 +18,64 @@ void fragment() {
 [sub_resource type="ShaderMaterial" id="Material_bridge"]
 shader = SubResource("Shader_haze")
 
+[sub_resource type="Shader" id="Shader_depth"]
+code = "shader_type canvas_item;
+
+// 只采样本层的多级纹理，避免把人物、道路或界面一起虚化。
+uniform float blur_lod : hint_range(0.0, 4.0, 0.05) = 2.0;
+uniform vec4 mist : source_color = vec4(0.0);
+uniform bool protect_player = false;
+uniform vec2 focus = vec2(-100000.0);
+varying vec4 tint;
+varying vec2 world_position;
+
+void vertex() {
+    tint = COLOR;
+    world_position = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+}
+
+void fragment() {
+    vec2 d = TEXTURE_PIXEL_SIZE * (exp2(blur_lod) - 1.0) * 0.45;
+    vec4 c = (textureLod(TEXTURE, UV + d, blur_lod)
+            + textureLod(TEXTURE, UV - d, blur_lod)
+            + textureLod(TEXTURE, UV + vec2(d.x, -d.y), blur_lod)
+            + textureLod(TEXTURE, UV + vec2(-d.x, d.y), blur_lod)) * 0.25;
+    c.rgb = mix(c.rgb, mist.rgb, mist.a);
+    if (protect_player) {
+        float r = length((world_position - focus) / vec2(118.0, 158.0));
+        c.a *= mix(0.08, 1.0, smoothstep(0.85, 2.25, r));
+    }
+    COLOR = c * tint;
+}"
+
+[sub_resource type="ShaderMaterial" id="Material_clouds"]
+shader = SubResource("Shader_depth")
+shader_parameter/blur_lod = 2.35
+
+[sub_resource type="ShaderMaterial" id="Material_towers"]
+shader = SubResource("Shader_depth")
+shader_parameter/blur_lod = 1.85
+
 [sub_resource type="ShaderMaterial" id="Material_horizon"]
-shader = SubResource("Shader_haze")
+shader = SubResource("Shader_depth")
+shader_parameter/blur_lod = 2.6
 shader_parameter/mist = Color(0.58, 0.7, 0.86, 0.48)
+
+[sub_resource type="ShaderMaterial" id="Material_foreground"]
+resource_local_to_scene = true
+shader = SubResource("Shader_depth")
+shader_parameter/blur_lod = 3.0
+shader_parameter/protect_player = true
+
+[sub_resource type="ShaderMaterial" id="Material_near"]
+resource_local_to_scene = true
+shader = SubResource("Shader_depth")
+shader_parameter/blur_lod = 3.35
+shader_parameter/protect_player = true
 
 [node name="CityParallax" type="Node2D"]
 script = ExtResource("script_city")
+upright_sheet = ExtResource("tex_posts")
 
 [node name="Sky" type="Parallax2D" parent="."]
 z_index = -40
@@ -32,6 +84,8 @@ repeat_size = Vector2(7932, 0)
 repeat_times = 3
 
 [node name="Clouds" type="Sprite2D" parent="Sky"]
+material = SubResource("Material_clouds")
+texture_filter = 4
 modulate = Color(0.95, 0.97, 0.98, 1)
 texture_repeat = 3
 position = Vector2(0, -184)
@@ -50,6 +104,7 @@ repeat_times = 3
 
 [node name="Horizon" type="Sprite2D" parent="DistantCity"]
 material = SubResource("Material_horizon")
+texture_filter = 4
 texture_repeat = 3
 position = Vector2(0, 371)
 scale = Vector2(0.875, 1.16)
@@ -59,6 +114,8 @@ region_enabled = true
 region_rect = Rect2(865, 0, 7932, 793)
 
 [node name="RuinedTowers" type="Sprite2D" parent="DistantCity"]
+material = SubResource("Material_towers")
+texture_filter = 4
 texture_repeat = 3
 position = Vector2(0, -144)
 scale = Vector2(1.75, 1.75)
@@ -85,12 +142,14 @@ region_rect = Rect2(15, 0, 1991, 778)
 
 [node name="Foreground" type="Parallax2D" parent="."]
 z_index = 3
-scroll_scale = Vector2(1.14, 0)
-repeat_size = Vector2(3040.8, 0)
-repeat_times = 3
+material = SubResource("Material_foreground")
+texture_filter = 4
+modulate = Color(0.64, 0.68, 0.75, 1)
+scroll_scale = Vector2(1.14, 1.12)
 
-[node name="BrokenRailings" type="Sprite2D" parent="Foreground"]
-position = Vector2(0, 538)
-scale = Vector2(1.4, 1)
-texture = ExtResource("tex_rails")
-centered = false
+[node name="NearForeground" type="Parallax2D" parent="."]
+z_index = 4
+material = SubResource("Material_near")
+texture_filter = 4
+modulate = Color(0.52, 0.55, 0.62, 1)
+scroll_scale = Vector2(1.26, 1.24)
