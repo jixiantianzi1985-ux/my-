@@ -1,0 +1,358 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/facades.png" id="tex_facades"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/ruins.png" id="tex_ruins"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/props.png" id="tex_props"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/poles.png" id="tex_poles"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/道路后层图/宽度1024平台/dt_pt_1024_01.png" id="tex_wall"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/case.tres" id="tex_Case"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/medkit.tres" id="tex_Medkit"]
+
+[sub_resource type="AtlasTexture" id="Atlas_Shelter"]
+atlas = ExtResource("tex_facades")
+region = Rect2(4, 10, 857, 862)
+
+[sub_resource type="AtlasTexture" id="Atlas_Workshop"]
+atlas = ExtResource("tex_facades")
+region = Rect2(889, 15, 880, 857)
+
+[sub_resource type="AtlasTexture" id="Atlas_Hotel"]
+atlas = ExtResource("tex_ruins")
+region = Rect2(5, 0, 846, 872)
+
+[sub_resource type="AtlasTexture" id="Atlas_Shops"]
+atlas = ExtResource("tex_ruins")
+region = Rect2(855, 3, 918, 869)
+
+[sub_resource type="AtlasTexture" id="Atlas_Bus"]
+atlas = ExtResource("tex_props")
+region = Rect2(8, 22, 950, 359)
+
+[sub_resource type="AtlasTexture" id="Atlas_Taxi"]
+atlas = ExtResource("tex_props")
+region = Rect2(976, 90, 548, 289)
+
+[sub_resource type="AtlasTexture" id="Atlas_Fence"]
+atlas = ExtResource("tex_props")
+region = Rect2(18, 429, 646, 328)
+
+[sub_resource type="AtlasTexture" id="Atlas_Barrels"]
+atlas = ExtResource("tex_props")
+region = Rect2(707, 491, 359, 258)
+
+[sub_resource type="AtlasTexture" id="Atlas_Crates"]
+atlas = ExtResource("tex_props")
+region = Rect2(1120, 457, 403, 290)
+
+[sub_resource type="AtlasTexture" id="Atlas_Barrier"]
+atlas = ExtResource("tex_props")
+region = Rect2(12, 818, 397, 180)
+
+[sub_resource type="AtlasTexture" id="Atlas_Weeds"]
+atlas = ExtResource("tex_props")
+region = Rect2(420, 799, 391, 199)
+
+[sub_resource type="AtlasTexture" id="Atlas_Lamp"]
+atlas = ExtResource("tex_poles")
+region = Rect2(42, 9, 362, 976)
+
+[sub_resource type="AtlasTexture" id="Atlas_Post"]
+atlas = ExtResource("tex_poles")
+region = Rect2(420, 7, 388, 978)
+
+[sub_resource type="AtlasTexture" id="Atlas_Sign"]
+atlas = ExtResource("tex_poles")
+region = Rect2(831, 298, 246, 685)
+
+[sub_resource type="AtlasTexture" id="Atlas_ArchLamp"]
+atlas = ExtResource("tex_poles")
+region = Rect2(1100, 10, 436, 973)
+
+[sub_resource type="RectangleShape2D" id="Shape_ledge"]
+size = Vector2(1024, 24)
+
+[node name="StartStreet" type="Node2D"]
+modulate = Color(0.89, 0.93, 1, 1)
+z_index = -4
+
+[node name="Shelter" type="Sprite2D" parent="."]
+position = Vector2(-838, -92)
+scale = Vector2(1.28, 1.28)
+texture = SubResource("Atlas_Shelter")
+offset = Vector2(0, -431)
+
+[node name="Workshop" type="Sprite2D" parent="."]
+position = Vector2(4340, -92)
+scale = Vector2(1.35, 1.35)
+texture = SubResource("Atlas_Workshop")
+offset = Vector2(0, -428.5)
+
+[node name="Hotel" type="Sprite2D" parent="."]
+position = Vector2(-4330, -92)
+scale = Vector2(1.38, 1.38)
+texture = SubResource("Atlas_Hotel")
+offset = Vector2(0, -436)
+
+[node name="Shops" type="Sprite2D" parent="."]
+position = Vector2(2180, -92)
+scale = Vector2(1.33, 1.33)
+texture = SubResource("Atlas_Shops")
+offset = Vector2(0, -434.5)
+
+[node name="Fence" type="Sprite2D" parent="."]
+position = Vector2(1160, -92)
+scale = Vector2(0.91, 0.91)
+texture = SubResource("Atlas_Fence")
+offset = Vector2(0, -164)
+
+[node name="Fence2" type="Sprite2D" parent="."]
+position = Vector2(600, -92)
+scale = Vector2(0.88, 0.88)
+texture = SubResource("Atlas_Fence")
+offset = Vector2(0, -164)
+
+[node name="Fence3" type="Sprite2D" parent="."]
+position = Vector2(-2170, -92)
+scale = Vector2(0.91, 0.91)
+texture = SubResource("Atlas_Fence")
+offset = Vector2(0, -164)
+
+[node name="Fence4" type="Sprite2D" parent="."]
+position = Vector2(3480, -92)
+scale = Vector2(0.9, 0.9)
+texture = SubResource("Atlas_Fence")
+offset = Vector2(0, -164)
+
+[node name="Taxi" type="Sprite2D" parent="."]
+position = Vector2(-1920, -92)
+scale = Vector2(1.07, 1.07)
+texture = SubResource("Atlas_Taxi")
+offset = Vector2(0, -144.5)
+
+[node name="Taxi2" type="Sprite2D" parent="."]
+position = Vector2(4910, -92)
+scale = Vector2(0.75, 0.75)
+texture = SubResource("Atlas_Taxi")
+offset = Vector2(0, -144.5)
+flip_h = true
+
+[node name="Bus" type="Sprite2D" parent="."]
+position = Vector2(881, -92)
+scale = Vector2(1.06, 1.06)
+texture = SubResource("Atlas_Bus")
+offset = Vector2(0, -179.5)
+
+[node name="Lamp" type="Sprite2D" parent="."]
+position = Vector2(-302, -92)
+scale = Vector2(0.6, 0.6)
+texture = SubResource("Atlas_Lamp")
+offset = Vector2(0, -488)
+
+[node name="Lamp2" type="Sprite2D" parent="."]
+position = Vector2(-3720, -92)
+scale = Vector2(0.6, 0.6)
+texture = SubResource("Atlas_Lamp")
+offset = Vector2(0, -488)
+
+[node name="Sign" type="Sprite2D" parent="."]
+position = Vector2(1434, -92)
+scale = Vector2(0.48, 0.48)
+texture = SubResource("Atlas_Sign")
+offset = Vector2(0, -342.5)
+
+[node name="Sign2" type="Sprite2D" parent="."]
+position = Vector2(-1628, -92)
+scale = Vector2(0.48, 0.48)
+texture = SubResource("Atlas_Sign")
+offset = Vector2(0, -342.5)
+
+[node name="Post" type="Sprite2D" parent="."]
+position = Vector2(2690, -92)
+scale = Vector2(0.92, 0.92)
+texture = SubResource("Atlas_Post")
+offset = Vector2(0, -489)
+
+[node name="Post2" type="Sprite2D" parent="."]
+position = Vector2(-2286, -92)
+scale = Vector2(0.9, 0.9)
+texture = SubResource("Atlas_Post")
+offset = Vector2(0, -489)
+
+[node name="ArchLamp" type="Sprite2D" parent="."]
+position = Vector2(3630, -92)
+scale = Vector2(0.56, 0.56)
+texture = SubResource("Atlas_ArchLamp")
+offset = Vector2(0, -486.5)
+flip_h = true
+
+[node name="ArchLamp2" type="Sprite2D" parent="."]
+position = Vector2(-4890, -92)
+scale = Vector2(0.54, 0.54)
+texture = SubResource("Atlas_ArchLamp")
+offset = Vector2(0, -486.5)
+
+[node name="Barrels" type="Sprite2D" parent="."]
+position = Vector2(-1340, -92)
+scale = Vector2(0.61, 0.61)
+texture = SubResource("Atlas_Barrels")
+offset = Vector2(0, -129)
+
+[node name="Barrels2" type="Sprite2D" parent="."]
+position = Vector2(2490, -92)
+scale = Vector2(0.7, 0.7)
+texture = SubResource("Atlas_Barrels")
+offset = Vector2(0, -129)
+
+[node name="Barrels3" type="Sprite2D" parent="."]
+position = Vector2(-3560, -92)
+scale = Vector2(0.67, 0.67)
+texture = SubResource("Atlas_Barrels")
+offset = Vector2(0, -129)
+
+[node name="Crates" type="Sprite2D" parent="."]
+position = Vector2(-257, -92)
+scale = Vector2(0.54, 0.54)
+texture = SubResource("Atlas_Crates")
+offset = Vector2(0, -145)
+
+[node name="Crates2" type="Sprite2D" parent="."]
+position = Vector2(3820, -92)
+scale = Vector2(0.6, 0.6)
+texture = SubResource("Atlas_Crates")
+offset = Vector2(0, -145)
+
+[node name="Crates3" type="Sprite2D" parent="."]
+position = Vector2(-4625, -92)
+scale = Vector2(0.64, 0.64)
+texture = SubResource("Atlas_Crates")
+offset = Vector2(0, -145)
+
+[node name="Crates4" type="Sprite2D" parent="."]
+position = Vector2(1560, -92)
+scale = Vector2(0.48, 0.48)
+texture = SubResource("Atlas_Crates")
+offset = Vector2(0, -145)
+
+[node name="Barrier" type="Sprite2D" parent="."]
+position = Vector2(248, -92)
+scale = Vector2(0.72, 0.72)
+texture = SubResource("Atlas_Barrier")
+offset = Vector2(0, -90)
+
+[node name="Barrier2" type="Sprite2D" parent="."]
+position = Vector2(3096, -92)
+scale = Vector2(0.78, 0.78)
+texture = SubResource("Atlas_Barrier")
+offset = Vector2(0, -90)
+
+[node name="Barrier3" type="Sprite2D" parent="."]
+position = Vector2(-2060, -92)
+scale = Vector2(0.66, 0.66)
+texture = SubResource("Atlas_Barrier")
+offset = Vector2(0, -90)
+
+[node name="Weeds" type="Sprite2D" parent="."]
+position = Vector2(-518, -92)
+scale = Vector2(0.5, 0.5)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+
+[node name="Weeds2" type="Sprite2D" parent="."]
+position = Vector2(1274, -92)
+scale = Vector2(0.54, 0.54)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+flip_h = true
+
+[node name="Weeds3" type="Sprite2D" parent="."]
+position = Vector2(-139, -92)
+scale = Vector2(0.45, 0.45)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+flip_h = true
+
+[node name="Weeds4" type="Sprite2D" parent="."]
+position = Vector2(-2250, -92)
+scale = Vector2(0.5, 0.5)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+
+[node name="Weeds5" type="Sprite2D" parent="."]
+position = Vector2(-4925, -92)
+scale = Vector2(0.6, 0.6)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+
+[node name="Weeds6" type="Sprite2D" parent="."]
+position = Vector2(1860, -92)
+scale = Vector2(0.65, 0.65)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+
+[node name="Weeds7" type="Sprite2D" parent="."]
+position = Vector2(3310, -92)
+scale = Vector2(0.59, 0.59)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+flip_h = true
+
+[node name="Weeds8" type="Sprite2D" parent="."]
+position = Vector2(4515, -92)
+scale = Vector2(0.53, 0.53)
+texture = SubResource("Atlas_Weeds")
+offset = Vector2(0, -99.5)
+
+[node name="Case" type="Sprite2D" parent="."]
+position = Vector2(-1110, -92)
+scale = Vector2(0.32, 0.32)
+texture = ExtResource("tex_Case")
+offset = Vector2(0, -85)
+
+[node name="Medkit" type="Sprite2D" parent="."]
+position = Vector2(1052, -92)
+scale = Vector2(0.32, 0.32)
+texture = ExtResource("tex_Medkit")
+offset = Vector2(0, -82)
+
+[node name="Case2" type="Sprite2D" parent="."]
+position = Vector2(2705, -92)
+scale = Vector2(0.31, 0.31)
+texture = ExtResource("tex_Case")
+offset = Vector2(0, -85)
+
+[node name="Medkit2" type="Sprite2D" parent="."]
+position = Vector2(4045, -92)
+scale = Vector2(0.3, 0.3)
+texture = ExtResource("tex_Medkit")
+offset = Vector2(0, -82)
+
+[node name="Medkit3" type="Sprite2D" parent="."]
+position = Vector2(-4120, -92)
+scale = Vector2(0.33, 0.33)
+texture = ExtResource("tex_Medkit")
+offset = Vector2(0, -82)
+
+[node name="Case3" type="Sprite2D" parent="."]
+position = Vector2(-3112, -304)
+scale = Vector2(0.32, 0.32)
+texture = ExtResource("tex_Case")
+offset = Vector2(0, -85)
+
+[node name="Medkit4" type="Sprite2D" parent="."]
+position = Vector2(-2710, -304)
+scale = Vector2(0.32, 0.32)
+texture = ExtResource("tex_Medkit")
+offset = Vector2(0, -82)
+
+[node name="WestLedge" type="StaticBody2D" parent="." groups=["jump_platform"]]
+position = Vector2(-2990, -307)
+collision_mask = 0
+
+[node name="Wall" type="Sprite2D" parent="WestLedge"]
+position = Vector2(0, 156)
+texture = ExtResource("tex_wall")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="WestLedge"]
+position = Vector2(0, 12)
+shape = SubResource("Shape_ledge")
+one_way_collision = true

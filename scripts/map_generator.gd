@@ -37,6 +37,8 @@ extends Node2D
 @export var generate_on_ready := true
 ## 地面瓦片层节点路径
 @export var ground_layer_path: NodePath = "../TileMapLayer"
+## 手工出生街区，中心对齐出生点。指定后在地图中间预留 10 列平路，左右照常生成。
+@export var start_street: Node2D
 ## 后层装饰：每个放置机会的成功率（越大越密，0=关闭）
 @export var back_decor_chance := 0.65
 ## 后层装饰：两件之间的最小间距（像素）
@@ -62,15 +64,18 @@ extends Node2D
 @export var platform_col_drop := 15.0
 ## 跳跃平台：碰撞框厚度（像素，单向碰撞——下面跳得上去、上面站得住、水平走不挡路）
 @export var platform_col_thick := 24.0
-## 平台物品：每个平台刷随机物品的概率（暂用宽度64的图占位，以后换正式物品）
+## 平台物品贴图（显示宽度最大 96 像素），留空时使用原来的 64 宽装饰。
+@export var platform_items: Array[Texture2D] = []
+## 每个平台刷随机物品的概率。
 @export var platform_item_chance := 0.7
 ## 平台物品：每个平台最多刷几个
 @export var platform_item_max := 2
-## 平台层节点路径（不存在会自动创建，z=-3在道路后方）
+## 平台层节点路径（不存在会自动创建，z=-5 在道路后方）
 @export var platform_layer_path: NodePath = "../PlatformLayer"
 
 const TW := 1024  ## 瓦片宽
 const TH := 256   ## 瓦片高
+const STREET_COLUMNS := 10
 const SRC_GROUND := 2  ## 图集2(daoluxia001)
 const SRC_UPPER := 1   ## 图集1(daolushangceng001)
 
@@ -123,6 +128,8 @@ const BACK_DECOR_ALL_TERRAIN_MAX_W := 256
 const PLATFORM_DIRS := { 1024: "宽度1024平台", 2048: "宽度2048平台" }
 
 var _rng := RandomNumberGenerator.new()
+var _street_begin := 0
+var _street_end := 0  # 不含这一列。两者均为 0 时整张图都走随机生成。
 var _ground: TileMapLayer
 var _upper: TileMapLayer
 var _h: Array[float] = []   ## 列边界路面高度（世界像素y，数量=列数+1；y越小越高）
@@ -146,6 +153,7 @@ func generate() -> void:
 	_rng.seed = map_seed if map_seed != 0 else randi()
 	_base_row = max_level - min_level + fill_rows_below
 	_setup_upper_layer()
+	_reserve_street()
 	_gen_levels()
 	_ground.clear()
 	_upper.clear()
@@ -170,7 +178,7 @@ func _warm_textures() -> void:
 	holder.name = "_TexWarm"
 	holder.z_index = 100
 	get_parent().add_child(holder)
-	var base := Vector2(TW + TW / 2.0, surface_y_at(TW + TW / 2.0) - 400.0)
+	var base := Vector2(_spawn_x(), surface_y_at(_spawn_x()) - 400.0)
 	var x := 0.0
 	for w in _back_decor_lib:
 		for tex in _back_decor_lib[w]:
@@ -200,6 +208,25 @@ func _setup_upper_layer() -> void:
 	_upper = get_parent().get_node("UpperLayer") as TileMapLayer
 
 
+func _reserve_street() -> void:
+	_street_begin = 0
+	_street_end = 0
+	if start_street == null:
+		return
+	# 两端至少各留两列，短测试地图仍可独立使用。
+	start_street.visible = map_columns >= STREET_COLUMNS + 4
+	start_street.process_mode = PROCESS_MODE_INHERIT if start_street.visible else PROCESS_MODE_DISABLED
+	if start_street.visible:
+		_street_begin = floori((map_columns - STREET_COLUMNS) * 0.5)
+		_street_end = _street_begin + STREET_COLUMNS
+
+
+func _spawn_x() -> float:
+	if _street_end > 0:
+		return (_street_begin + _street_end) * TW * 0.5
+	return TW * 1.5
+
+
 ## 路面随机漫步：平路/坡道交替。坡道一次升降恰好1级，宽度按权重随机（1/2/3格）
 func _gen_levels() -> void:
 	_h.resize(map_columns + 1)
@@ -212,9 +239,11 @@ func _gen_levels() -> void:
 	var last_dir := 0                    # 上一次坡道方向（消峰填谷：倾向延续）
 	bl[0] = level
 	while c < map_columns:
-		var remaining := map_columns - c
+		# 限制整段坡的宽度，它的最后一块也不能伸进固定建筑脚下。
+		var remaining := _street_begin - c if c < _street_begin else map_columns - c
 		var dir := 0
-		if _rng.randf() >= flat_chance and remaining >= 2 and flat_since_ramp >= min_flat_run:
+		var in_street := c >= _street_begin and c < _street_end
+		if not in_street and _rng.randf() >= flat_chance and remaining >= 2 and flat_since_ramp >= min_flat_run:
 			var dirs: Array[int] = []
 			if level < max_level:
 				dirs.append(1)
@@ -307,6 +336,8 @@ func _place_upper() -> void:
 				atlas = Vector2i(0, 0)  # 左端
 			elif c == map_columns - 1:
 				atlas = Vector2i(2, 0)  # 右端
+			elif c >= _street_begin and c < _street_end:
+				atlas = UPPER_DECOR[(c - _street_begin) % UPPER_DECOR.size()]
 			else:
 				atlas = UPPER_DECOR[_rng.randi_range(0, UPPER_DECOR.size() - 1)]  # 中段随机装饰
 			_upper.set_cell(Vector2i(c, srow), SRC_UPPER, atlas)
@@ -322,13 +353,15 @@ func _place_upper() -> void:
 ## 平台之后大件几乎找不到1024以上的连续空档。每条同级连续平路段按 back_decor_large_chance 概率放一件；
 ## 平台生成时会避开已放装饰（_overlaps_placed），占用区间记录在 _placed_intervals
 func _place_large_decor() -> void:
+	_placed_intervals.clear()
+	if _street_end > 0:
+		_placed_intervals.append(Vector2(_street_begin * TW, _street_end * TW))
 	var layer := get_node_or_null(back_decor_layer_path) as Node2D
 	if layer == null:
 		return
 	for ch in layer.get_children():
 		ch.queue_free()  # 重新生成时清空装饰层（本函数最先跑，清层放这里）
 	_load_back_decor_lib()
-	_placed_intervals.clear()
 	if _back_decor_lib.is_empty() or back_decor_large_chance <= 0.0:
 		return
 	var large: Array = _back_decor_lib.keys().filter(func(w): return int(w) >= 1024)
@@ -337,13 +370,17 @@ func _place_large_decor() -> void:
 	var count := 0
 	var c := 0
 	while c < map_columns:
+		if c == _street_begin and _street_end > 0:
+			c = _street_end
+			continue
 		var info: Dictionary = _col_kind[c]
 		if info["type"] != "flat":
 			c += 1
 			continue
 		var level: int = info["level"]
 		var run_start := c
-		while c < map_columns and _col_kind[c]["type"] == "flat" and int(_col_kind[c]["level"]) == level:
+		var run_end := _street_begin if c < _street_begin else map_columns
+		while c < run_end and _col_kind[c]["type"] == "flat" and int(_col_kind[c]["level"]) == level:
 			c += 1
 		var run_len_px := float((c - run_start) * TW)
 		var fit: Array = large.filter(func(w): return float(w) <= run_len_px)
@@ -467,7 +504,7 @@ func _place_platforms() -> void:
 	if layer == null or not is_instance_valid(layer):
 		layer = get_node_or_null(platform_layer_path) as Node2D
 	if layer == null:
-		# 场景里没有就自动建（z=-3 和后层装饰同层，道路后方）。
+		# 场景里没有就自动建在道路和装饰后面。
 		# ⚠️ _ready 链里父节点正忙，add_child 会被拒——deferred 入树；平台先挂上游离的 layer，入树时一起激活
 		layer = Node2D.new()
 		layer.name = "PlatformLayer"
@@ -477,10 +514,11 @@ func _place_platforms() -> void:
 	for ch in layer.get_children():
 		ch.queue_free()
 	_load_platform_lib()
-	_load_back_decor_lib()  # 平台先于装饰生成（顺序对调后装饰库还没加载），物品占位图要用64宽库，先确保加载（幂等）
+	_platform_intervals.clear()
+	if platform_items.is_empty():
+		_load_back_decor_lib()
 	if _platform_lib.is_empty() or platform_chance <= 0.0:
 		return
-	_platform_intervals.clear()
 	var count := 0
 	var x := float(TW)  # 两端各留一列不刷
 	var end_x := float((map_columns - 1) * TW)
@@ -542,21 +580,25 @@ func _create_platform(w: int, center_x: float, bottom_y: float, layer: Node2D, u
 	return walk_y  # 返回台面y，堆叠的上层以它为基准
 
 
-## 平台面上随机刷物品（64宽占位图，底部对齐行走面）
+## 每个物品分配一个独立区间，底部对齐行走面。
 func _place_platform_items(center_x: float, w: float, walk_y: float, layer: Node2D) -> void:
-	if _rng.randf() > platform_item_chance:
+	if platform_item_max <= 0 or _rng.randf() >= platform_item_chance:
 		return
-	var pool: Array = _back_decor_lib.get(64, [])
+	var pool: Array = platform_items if not platform_items.is_empty() else _back_decor_lib.get(64, [])
 	if pool.is_empty():
 		return
-	var n := _rng.randi_range(1, platform_item_max)
+	var n := _rng.randi_range(1, mini(platform_item_max, floori(w / 128.0)))
+	var slot := w / n
 	for i in range(n):
 		var tex: Texture2D = pool[_rng.randi_range(0, pool.size() - 1)]
+		if tex == null:
+			continue
 		var sp := Sprite2D.new()
 		sp.texture = tex
 		sp.z_index = 2  # 物品在平台图上方
-		var x := _rng.randf_range(center_x - w / 2.0 + 48.0, center_x + w / 2.0 - 48.0)
-		sp.position = Vector2(x, walk_y - tex.get_height() / 2.0)
+		sp.scale = Vector2.ONE * minf(1.0, 96.0 / tex.get_width())
+		var x := center_x - w * 0.5 + i * slot + _rng.randf_range(56.0, slot - 56.0)
+		sp.position = Vector2(x, walk_y - tex.get_height() * sp.scale.y * 0.5)
 		layer.add_child(sp)
 
 
@@ -720,13 +762,15 @@ func _fillet_peaks(pts: Array) -> Array:
 ## 把角色和怪放到路面上
 func _move_actors() -> void:
 	var root := get_parent()
+	var px := _spawn_x()
+	if _street_end > 0:
+		start_street.position = Vector2(px, surface_y_at(px))
 	var player := root.get_node_or_null("Player") as Node2D
 	if player:
-		var px := float(TW + TW / 2.0)
 		player.global_position = Vector2(px, surface_y_at(px) - 80.0)
 	var gw := root.get_node_or_null("Guaiwu001") as Node2D
 	if gw:
-		var gx := float(4 * TW + TW / 2.0)
+		var gx := px + 3.0 * TW
 		gw.global_position = Vector2(gx, surface_y_at(gx) - 80.0)
 
 

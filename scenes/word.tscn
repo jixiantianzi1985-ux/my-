@@ -10,6 +10,10 @@
 [ext_resource type="Script" uid="uid://b731a3o0tkjf4" path="res://scripts/map_generator.gd" id="10_mg"]
 [ext_resource type="Script" uid="uid://cpy07rv7c7etn" path="res://scripts/camera_shake.gd" id="11_shake"]
 [ext_resource type="Script" uid="uid://bkc3v18120uhu" path="res://scripts/perf_overlay.gd" id="12_perf"]
+[ext_resource type="PackedScene" path="res://scenes/city_parallax.tscn" id="13_city"]
+[ext_resource type="PackedScene" path="res://scenes/start_street.tscn" id="14_street"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/case.tres" id="15_case"]
+[ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/medkit.tres" id="16_medkit"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_shang"]
 texture = ExtResource("7_shang")
@@ -180,26 +184,36 @@ script = ExtResource("5_xtira")
 
 [node name="word" type="Node2D" unique_id=1854449019]
 
+[node name="CityParallax" parent="." instance=ExtResource("13_city")]
+
+[node name="StartStreet" parent="." instance=ExtResource("14_street")]
+position = Vector2(20480, 512)
+
 [node name="TileMapLayer" type="TileMapLayer" parent="." unique_id=535985135]
+modulate = Color(0.69, 0.74, 0.88, 1)
 z_index = -2
 tile_map_data = PackedByteArray("AAAAAAAAAgAAAAMAAAAAAAEAAgABAAQAAAAAAAIAAgABAAEAAAABAAAAAgABAAAAAAABAAEAAgABAAEAAAABAAIAAgABAAIAAAACAAAAAgABAAMAAAACAAEAAgABAAEAAAACAAIAAgABAAEAAAD//wEAAgAAAAMAAAD+/wIAAgAAAAMAAAADAAEAAgABAAMAAAAEAAIAAgABAAMAAAADAAIAAgABAAEAAAD//wIAAgABAAEAAAA=")
 tile_set = SubResource("TileSet_wvhbo")
 collision_enabled = false
 
 [node name="UpperLayer" type="TileMapLayer" parent="." unique_id=1127703123]
+modulate = Color(0.79, 0.84, 0.94, 1)
 z_index = -1
 position = Vector2(0, -128)
 tile_set = SubResource("TileSet_wvhbo")
 collision_enabled = false
 
 [node name="BackDecorLayer" type="Node2D" parent="." unique_id=777001]
+modulate = Color(0.88, 0.92, 1, 1)
 z_index = -3
 
 [node name="PerfOverlay" type="CanvasLayer" parent="." unique_id=777002]
 script = ExtResource("12_perf")
 
-[node name="MapGenerator" type="Node2D" parent="." unique_id=88878948]
+[node name="MapGenerator" type="Node2D" parent="." unique_id=88878948 node_paths=PackedStringArray("start_street")]
 script = ExtResource("10_mg")
+start_street = NodePath("../StartStreet")
+platform_items = Array[Texture2D]([ExtResource("15_case"), ExtResource("16_medkit")])
 
 [node name="Player" parent="." unique_id=1447746263 instance=ExtResource("2_0vacu")]
 position = Vector2(276, -355)
@@ -214,8 +228,8 @@ physics_interpolation_mode = 1
 top_level = true
 position = Vector2(276, -80)
 zoom = Vector2(0.75, 0.75)
-limit_left = -8192
-limit_top = -800
+limit_left = 0
+limit_top = -2400
 limit_right = 14336
 limit_bottom = 3840
 script = ExtResource("11_shake")
@@ -238,8 +252,8 @@ follow_damping_value = Vector2(0.12, 0.12)
 lookahead_time = Vector2(0.35, 0.2)
 lookahead_max = true
 lookahead_max_value = Vector2(400, 300)
-limit_left = -8192
-limit_top = -800
+limit_left = 0
+limit_top = -2400
 limit_right = 14336
 limit_bottom = 3840
 
