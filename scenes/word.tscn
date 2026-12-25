@@ -15,6 +15,8 @@
 [ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/case.tres" id="15_case"]
 [ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/medkit.tres" id="16_medkit"]
 [ext_resource type="Script" path="res://scripts/street_lighting.gd" id="17_lighting"]
+[ext_resource type="Script" path="res://scripts/city_blocks.gd" id="18_blocks"]
+[ext_resource type="Script" path="res://scripts/building_entry.gd" id="19_entry"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_shang"]
 texture = ExtResource("7_shang")
@@ -191,6 +193,25 @@ player = NodePath("../Player")
 [node name="StartStreet" parent="." instance=ExtResource("14_street")]
 position = Vector2(20480, 512)
 
+[node name="CityBlocks" type="Node2D" parent="."]
+script = ExtResource("18_blocks")
+
+[node name="RearWalls" type="Node2D" parent="CityBlocks"]
+z_index = -11
+modulate = Color(0.72, 0.8, 0.94, 1)
+
+[node name="Courtyards" type="Node2D" parent="CityBlocks"]
+z_index = -9
+modulate = Color(0.80, 0.87, 0.96, 1)
+
+[node name="Buildings" type="Node2D" parent="CityBlocks"]
+z_index = -7
+modulate = Color(0.89, 0.93, 1, 1)
+
+[node name="StreetProps" type="Node2D" parent="CityBlocks"]
+z_index = -3
+modulate = Color(0.89, 0.93, 1, 1)
+
 [node name="TileMapLayer" type="TileMapLayer" parent="." unique_id=535985135]
 modulate = Color(0.69, 0.74, 0.88, 1)
 z_index = -2
@@ -258,11 +279,9 @@ follow_target = NodePath("../Player")
 zoom = Vector2(0.75, 0.75)
 tween_on_load = false
 tween_resource = SubResource("Resource_1ys2y")
-follow_offset = Vector2(0, -500)
-follow_damping_value = Vector2(0.12, 0.12)
-lookahead_time = Vector2(0.35, 0.2)
-lookahead_max = true
-lookahead_max_value = Vector2(400, 300)
+follow_offset = Vector2(0, -460)
+follow_damping = true
+follow_damping_value = Vector2(0.11, 0.07)
 limit_left = 0
 limit_top = -2400
 limit_right = 14336
@@ -270,6 +289,9 @@ limit_bottom = 3840
 
 [node name="Guaiwu001" parent="." unique_id=1699583781 instance=ExtResource("6_gw")]
 position = Vector2(750, -355)
+
+[node name="BuildingEntry" type="Node2D" parent="."]
+script = ExtResource("19_entry")
 
 [node name="MergedGround" type="StaticBody2D" parent="." unique_id=62323250]
 

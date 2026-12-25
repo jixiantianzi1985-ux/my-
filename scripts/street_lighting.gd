@@ -12,10 +12,10 @@ extends CanvasModulate
 	set(value):
 		night_tint = value
 		if is_node_ready():
-			color = Color.WHITE.lerp(night_tint, night_amount)
+			_apply_lighting()
 ## 玩家身上的灯光锚点。过场可将此节点移动到提灯位置。
 @export var lantern_anchor: Node2D
-## 固定街区，路灯和门窗灯随各自的建筑、灯杆一起移动。
+## 固定街区，路灯和门外照明随各自的建筑、灯杆一起移动。
 @export var street: Node2D
 ## 随身灯照亮的半径，单位为世界像素。
 @export_range(120, 950, 10) var lantern_radius := 500.0:
@@ -35,7 +35,7 @@ extends CanvasModulate
 		lantern_power = value
 		if is_node_ready():
 			_apply_lighting()
-## 路灯、门灯与窗光的亮度倍率。
+## 路灯和室外门灯的亮度倍率。
 @export_range(0.0, 2.0, 0.01) var street_power := 1.0:
 	set(value):
 		street_power = value
@@ -45,6 +45,7 @@ extends CanvasModulate
 @export var preview_key_enabled := true
 
 const STREET_COLOR := Color("#ffbe74")
+const SOLAR := preload("res://图片文件/场景/废城街区/solar.png")
 const DOOR_COLOR := Color("#ffa559")
 const BEAM_SHADER := "shader_type canvas_item;
 render_mode unshaded, blend_add;
@@ -67,6 +68,7 @@ var _lantern: PointLight2D
 var _aura: Sprite2D
 var _transition: Tween
 var _target := 1.0
+var _indoors := false
 
 
 func _ready() -> void:
@@ -76,14 +78,25 @@ func _ready() -> void:
 		_lantern = _point(lantern_anchor, Vector2.ZERO, Vector2.ONE * lantern_radius, lantern_color, 1.33)
 		_aura = _halo(lantern_anchor, Vector2.ONE * lantern_radius * 0.72, lantern_color, 0.078)
 	if street:
-		for marker: Marker2D in street.find_children("*", "Marker2D", true, false):
-			if marker.is_in_group("street_light"):
-				_lamp(marker, true)
-			elif marker.is_in_group("porch_light"):
-				_lamp(marker, false)
-			elif marker.is_in_group("lit_window"):
-				_point(marker, Vector2.ZERO, Vector2(365, 226), STREET_COLOR, 1.65)
-				_halo(marker, Vector2(281, 172), DOOR_COLOR, 0.07)
+		light_markers(street)
+	var props := get_node_or_null("../CityBlocks/StreetProps")
+	if props:
+		light_markers(props)
+	_apply_lighting()
+
+
+func light_markers(layer: Node2D) -> void:
+	for marker: Marker2D in layer.find_children("*", "Marker2D", true, false):
+		if marker.is_in_group("street_light"):
+			_lamp(marker, true)
+		elif marker.is_in_group("porch_light"):
+			_lamp(marker, false)
+	_apply_lighting()
+
+
+## 室内只有透窗的环境色。关闭整套街灯及随身光，不改变过场或昼夜进度。
+func set_indoors(value: bool) -> void:
+	_indoors = value
 	_apply_lighting()
 
 
@@ -106,9 +119,32 @@ func _setup_materials() -> void:
 	_beam.shader.code = BEAM_SHADER
 
 
+## 路灯自带独立的小型光伏板和支架，与别墅面板分开计数。
+func _solar_cap(marker: Marker2D) -> void:
+	var pole := marker.get_parent() as Sprite2D
+	var cap := Sprite2D.new()
+	cap.texture = SOLAR
+	cap.region_enabled = true
+	cap.region_rect = Rect2(60, 186, 654, 256)
+	cap.region_filter_clip_enabled = true
+	cap.scale = Vector2(0.33, 0.24)
+	cap.rotation = -0.14
+	var straight := absf(marker.position.x) < 40
+	var post_x := marker.position.x if straight else -marker.position.x * 0.90
+	cap.position = Vector2(post_x, -1010 if straight else -888)
+	var bracket := Line2D.new()
+	bracket.width = 13
+	bracket.default_color = Color("#252834")
+	bracket.points = PackedVector2Array([cap.position, cap.position + Vector2(0, 76)])
+	pole.add_child(bracket)
+	pole.add_child(cap)
+
+
 func _lamp(marker: Marker2D, outdoors: bool) -> void:
+	if outdoors:
+		_solar_cap(marker)
 	var tint := STREET_COLOR if outdoors else DOOR_COLOR
-	var height := street.global_position.y - marker.global_position.y
+	var height: float = marker.get_parent().global_position.y + 92.0 - marker.global_position.y
 	var size := 1.0 if outdoors else 0.64
 	# 灯头、照向地面的散射光和路面上的椭圆光斑。
 	_point(marker, Vector2.ZERO, Vector2.ONE * 365.0 * size, tint, 2.1)
@@ -126,12 +162,13 @@ func _point(anchor: Node2D, offset: Vector2, radius: Vector2, tint: Color, power
 	light.texture = _falloff
 	light.color = tint
 	# 只照亮街道、平台和角色，不把远处的城市和最前面的剪影一起照亮。
-	light.range_z_min = -5
+	light.range_z_min = -7
 	light.range_z_max = 2
 	light.position = offset / anchor.global_scale
 	light.scale = radius * 2.0 / _falloff.get_size() / anchor.global_scale
 	anchor.add_child(light)
 	_lights[light] = power
+	light.tree_exiting.connect(func(): _lights.erase(light))
 	return light
 
 
@@ -145,6 +182,7 @@ func _halo(anchor: Node2D, radius: Vector2, tint: Color, opacity: float) -> Spri
 	halo.self_modulate = tint
 	anchor.add_child(halo)
 	_glows[halo] = opacity
+	halo.tree_exiting.connect(func(): _glows.erase(halo))
 	return halo
 
 
@@ -159,13 +197,16 @@ func _update_lantern() -> void:
 
 func _apply_lighting() -> void:
 	color = Color.WHITE.lerp(night_tint, night_amount)
+	if _indoors:
+		color = Color("#d8dfea").lerp(Color("#8795b1"), night_amount)
+	var power := 0.0 if _indoors else night_amount
 	for light in _lights:
 		var strength := lantern_power if light.get_parent() == lantern_anchor else street_power
-		light.energy = _lights[light] * strength * night_amount
+		light.energy = _lights[light] * strength * power
 		light.enabled = light.energy > 0.0
 	for halo in _glows:
 		var strength := lantern_power if halo.get_parent() == lantern_anchor else street_power
-		halo.self_modulate.a = _glows[halo] * strength * night_amount
+		halo.self_modulate.a = _glows[halo] * strength * power
 		halo.visible = halo.self_modulate.a > 0.0
 
 

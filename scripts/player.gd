@@ -259,7 +259,9 @@ const FISHING_UI_SCRIPT := preload("res://scripts/fishing_ui.gd")
 var gravity: float = ProjectSettings.get_setting("physics/2d/default_gravity")
 
 var state: State = State.NORMAL
-var face := 1                  # 朝向：1=右 -1=左（正常状态下跟鼠标；拖拽投掷时=投掷方向）
+var face := 1                  # 朝向：1=右 -1=左
+@onready var _entry := get_node_or_null("../BuildingEntry")
+var _using_door := false
 var roll_dir := 1              # 翻滚方向（进入翻滚时锁定）
 var air_time := 0.0            # 滞空时间（决定落地用哪个动画）
 var _runfast_no_dir := 0.0     # 奔跑中方向键全松开的累计时长（超过宽限才退出奔跑）
@@ -391,8 +393,16 @@ func _physics_process(delta: float) -> void:
 			_cancel_drag()  # 换武器时取消正在进行的拖拽投掷
 			_update_ammo_ui()  # 切枪刷新弹药显示（每把独立库存，2026-12-22）
 
-	# 钓鱼键：F（不在钓鱼=开始钓鱼；鱼护待机=重新抛竿；钓鱼中=收竿）
-	if Input.is_action_just_pressed("fish"):
+	# 门口、拾取点和安装位优先。消耗整次左键按住，避免换场后连发或拉出投掷轨迹。
+	if not Input.is_action_pressed("fire"):
+		_using_door = false
+	var click := Input.is_action_just_pressed("fire")
+	var fish := Input.is_action_just_pressed("fish")
+	if _entry and state == State.NORMAL and is_on_floor() and not _dragging:
+		if _entry.interact(fish, click, Input.is_action_just_pressed("ui_cancel")):
+			_using_door = click or _using_door
+			return
+	if fish and (not _entry or not _entry.indoors):
 		_on_fish_key()
 
 	# 投掷拖拽（仅投掷武器）：按住左键开始拖拽，圆心=手部 point1 骨骼实时位置（跟随人物移动）；
@@ -400,7 +410,7 @@ func _physics_process(delta: float) -> void:
 	# 拖拽开始也受开火CD限制：CD 没走完按左键不进入拖拽（防止疯狂连扔）
 	# ⚠️ 用 is_action_pressed 而不是 just_pressed：拖拽中掉落/落地后左键还按着，
 	# 回到正常状态时自动恢复瞄准拖拽（2026-12-06 用户反馈：掉下台阶起身后瞄准没了）
-	if not _dragging and Input.is_action_pressed("fire") and sprite.current_is_throw() and (state == State.NORMAL or state == State.CROUCH) and _fire_cd_left <= 0.0:
+	if not _using_door and not _dragging and Input.is_action_pressed("fire") and sprite.current_is_throw() and (state == State.NORMAL or state == State.CROUCH) and _fire_cd_left <= 0.0:
 		_dragging = true
 	if _dragging and state != State.NORMAL and state != State.CROUCH:
 		_cancel_drag()
@@ -593,7 +603,7 @@ func _state_normal(dir: float) -> void:
 			_melee_click()
 	elif _fire_cd_left <= 0.0:
 		if sprite.current_fire_auto():
-			want_fire = Input.is_action_pressed("fire") and not _fire_playing
+			want_fire = not _using_door and Input.is_action_pressed("fire") and not _fire_playing
 		elif sprite.current_is_throw():
 			want_fire = false
 		else:
@@ -975,7 +985,7 @@ func _state_crouch() -> void:
 	var want_fire := false
 	if _fire_cd_left <= 0.0:
 		if sprite.current_fire_auto():
-			want_fire = Input.is_action_pressed("fire") and not _fire_playing
+			want_fire = not _using_door and Input.is_action_pressed("fire") and not _fire_playing
 		elif sprite.current_is_throw():
 			want_fire = false
 		else:

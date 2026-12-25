@@ -7,7 +7,7 @@ extends Node2D
 ## - 表面以下填充到统一底线（实心地块），底行用(x,2)毛边底
 ## - 图集1上层对应生成：单独TileMapLayer(节点y=-128，无碰撞)，平路左右拼接+随机装饰；
 ##   坡道每格放两块：面层(顶面顺坡)+裙边(底面顺坡)，垂向叠放（同陡坡的旧逻辑）
-## - 同级连续平路上随机撒后层装饰图（图片文件/场景/道路后层图，按宽度分文件夹，底部对齐路面，z=-3在道路后方）
+## - 先给街区建筑预留平路，再排平台和路边小件。背墙按整条路的高差铺设。
 ## - 生成后自动合并碰撞（高度表直接生成理想折线+凸峰圆角）、放置角色/怪、设置相机边界
 
 ## 路面已完成，供前景按实际地势布置独立物件。
@@ -15,8 +15,9 @@ signal road_built(width: float, spawn_x: float, height_at: Callable)
 
 ## 地图长度（列数，每列1024像素）
 @export var map_columns := 40
-## 路面高度范围（每级=一块瓦片高256像素）
+## 路面最低层级（每级为一块瓦片高 256 像素）。
 @export var min_level := 0
+## 路面最高层级。
 @export var max_level := 4
 ## 最低路面再往下填几行土
 @export var fill_rows_below := 2
@@ -48,8 +49,8 @@ signal road_built(width: float, spawn_x: float, height_at: Callable)
 @export var back_decor_gap_min := 64.0
 ## 后层装饰：两件之间的最大间距（像素）
 @export var back_decor_gap_max := 384.0
-## 后层装饰：大件（≥1024宽）优先概率——每条放得下的平路段以此概率放一件大件，在平台生成【之前】执行（2026-12-24 用户定提高1024/2048出现率）
-@export var back_decor_large_chance := 0.4
+## 除两侧地标外，其他平路段生成可进入建筑的概率。0 关闭随机建筑。
+@export_range(0, 1, 0.05) var back_decor_large_chance := 0.65
 ## 后层装饰：底部往地里沉几像素（让根部扎进路面，更自然）
 @export var back_decor_sink := 8.0
 ## 后层装饰层节点路径
@@ -162,7 +163,7 @@ func generate() -> void:
 	_upper.clear()
 	_place_ground()
 	_place_upper()
-	_place_large_decor()  # 大件装饰(≥1024)最先放：平台覆盖约7成路面，平台之后大件找不到空档（2026-12-24 用户要求提高1024/2048出现率）
+	_place_buildings()
 	_place_platforms()    # 平台其次（功能性地形优先于小装饰），避开大件装饰；小装饰最后避开平台和一切（平台和装饰不重叠）
 	_place_back_decor()
 	_build_collision()
@@ -353,48 +354,35 @@ func _place_upper() -> void:
 			_upper.set_cell(Vector2i(c, srow + 1), SRC_UPPER, skirt[info["w"]][info["k"]])
 
 
-## 大件后层装饰（≥1024宽，2026-12-24）：在平台生成【之前】放——实测平台覆盖约7成路面，
-## 平台之后大件几乎找不到1024以上的连续空档。每条同级连续平路段按 back_decor_large_chance 概率放一件；
-## 平台生成时会避开已放装饰（_overlaps_placed），占用区间记录在 _placed_intervals
-func _place_large_decor() -> void:
+## 只把平整的区间交给街区生成器，避免建筑跨坡。预留范围继续参与原有平台避让。
+func _place_buildings() -> void:
 	_placed_intervals.clear()
 	if _street_end > 0:
 		_placed_intervals.append(Vector2(_street_begin * TW, _street_end * TW))
-	var layer := get_node_or_null(back_decor_layer_path) as Node2D
-	if layer == null:
+	var layer := get_node_or_null(back_decor_layer_path)
+	if layer:
+		for ch in layer.get_children():
+			ch.queue_free()
+	var blocks := get_node_or_null("../CityBlocks")
+	if not blocks:
 		return
-	for ch in layer.get_children():
-		ch.queue_free()  # 重新生成时清空装饰层（本函数最先跑，清层放这里）
-	_load_back_decor_lib()
-	if _back_decor_lib.is_empty() or back_decor_large_chance <= 0.0:
-		return
-	var large: Array = _back_decor_lib.keys().filter(func(w): return int(w) >= 1024)
-	if large.is_empty():
-		return
-	var count := 0
+	var flats: Array[Vector2i] = []
 	var c := 0
 	while c < map_columns:
 		if c == _street_begin and _street_end > 0:
 			c = _street_end
 			continue
-		var info: Dictionary = _col_kind[c]
-		if info["type"] != "flat":
+		if _col_kind[c]["type"] != "flat":
 			c += 1
 			continue
-		var level: int = info["level"]
-		var run_start := c
-		var run_end := _street_begin if c < _street_begin else map_columns
-		while c < run_end and _col_kind[c]["type"] == "flat" and int(_col_kind[c]["level"]) == level:
+		var first := c
+		var end := _street_begin if c < _street_begin else map_columns
+		while c < end and _col_kind[c]["type"] == "flat":
 			c += 1
-		var run_len_px := float((c - run_start) * TW)
-		var fit: Array = large.filter(func(w): return float(w) <= run_len_px)
-		if fit.is_empty() or _rng.randf() > back_decor_large_chance:
-			continue
-		var w: int = fit[_rng.randi_range(0, fit.size() - 1)]
-		var px := _rng.randf_range(float(run_start * TW), float(c * TW) - float(w))
-		_spawn_decor(w, px, float(max_level - level) * TH, layer)
-		count += 1
-	print("大件装饰: %d件" % count)
+		flats.append(Vector2i(first * TW, c * TW))
+	var street := Vector2i(_street_begin * TW, _street_end * TW)
+	_placed_intervals.append_array(blocks.build(_rng.seed, map_columns * TW, surface_y_at,
+			street, flats, back_decor_large_chance))
 
 
 ## 后层装饰（2026-12-20 用户定）：图片按宽度分文件夹，随机刷在同高度的连续平路上，
@@ -426,7 +414,7 @@ func _place_back_decor() -> void:
 	print("后层装饰: %d件" % count)
 
 
-## 在一段连续平路（列[col0,col1)，同一高度）里随机撒装饰（大件已在 _place_large_decor 里先放了，这里主要撒中小件）
+## 在一段连续平路里排小件，避免把旧房屋当作普通道具刷到新建筑前面。
 func _scatter_in_run(col0: int, col1: int, level: int, widths: Array, layer: Node2D) -> int:
 	var surface_y := float(max_level - level) * TH
 	var x := float(col0 * TW)
@@ -441,7 +429,7 @@ func _scatter_in_run(col0: int, col1: int, level: int, widths: Array, layer: Nod
 				if not _overlaps_platform(x, x + float(w)) and not _overlaps_placed(x, x + float(w)):
 					_spawn_decor(w, x, surface_y, layer)
 					placed += 1
-					x += float(w) + _rng.randf_range(back_decor_gap_min, back_decor_gap_max)
+					x += float(w) + snappedf(_rng.randf_range(back_decor_gap_min, back_decor_gap_max), 64.0)
 					continue
 		x += 64.0
 	return placed
@@ -481,7 +469,7 @@ func _scatter_small_all_terrain(widths: Array, layer: Node2D) -> int:
 				layer.add_child(sp)
 				_placed_intervals.append(Vector2(x, x + float(w)))
 				placed += 1
-				x += float(w) + _rng.randf_range(back_decor_gap_min, back_decor_gap_max)
+				x += float(w) + snappedf(_rng.randf_range(back_decor_gap_min, back_decor_gap_max), 64.0)
 				continue
 		x += 64.0
 	return placed
@@ -653,7 +641,7 @@ func _load_back_decor_lib() -> void:
 		if dir_name.contains("平台"):
 			continue  # 平台图走 _load_platform_lib，不进装饰库（2026-12-24）
 		var w := dir_name.replace("宽度", "").replace("图", "").to_int()
-		if w <= 0:
+		if w <= 0 or w >= TW:
 			continue
 		var sub := DirAccess.open(BACK_DECOR_DIR + "/" + dir_name)
 		if sub == null:
@@ -771,7 +759,11 @@ func _move_actors() -> void:
 		start_street.position = Vector2(px, surface_y_at(px))
 	var player := root.get_node_or_null("Player") as Node2D
 	if player:
-		player.global_position = Vector2(px, surface_y_at(px) - 80.0)
+		# 街区原点继续用于公交车、怪物和视差定位，玩家从自家门前起步。
+		var home := start_street.get_node_or_null("Shelter") as Node2D if _street_end > 0 else null
+		var spawn := home.global_position.x if home else px
+		player.global_position = Vector2(spawn, surface_y_at(spawn) - 80.0)
+		player.reset_physics_interpolation()
 	var gw := root.get_node_or_null("Guaiwu001") as Node2D
 	if gw:
 		var gx := px + 3.0 * TW

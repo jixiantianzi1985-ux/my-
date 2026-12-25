@@ -36,6 +36,9 @@ func place_foreground(width: float, spawn_x: float, height_at: Callable) -> void
 	for group in range(floori(-spawn_x / GROUP_WIDTH), ceili((width - spawn_x) / GROUP_WIDTH) + 1):
 		for prop: Vector3i in PROPS:
 			var x := spawn_x + group * GROUP_WIDTH + prop.x
+			# 只调整出生组，给别墅正门和花园安装位让出视线。
+			if group == 0 and prop.x == -895:
+				x = spawn_x - 2112
 			if x < 0.0 or x > width:
 				continue
 			var close := prop.y > 300
