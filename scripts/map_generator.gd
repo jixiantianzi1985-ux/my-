@@ -180,7 +180,7 @@ func _warm_textures() -> void:
 		return
 	var holder := Node2D.new()
 	holder.name = "_TexWarm"
-	holder.z_index = 100
+	holder.z_index = -50  # 保留视口内预热，放在天空后面，开场不露出缩略图黑点
 	get_parent().add_child(holder)
 	var base := Vector2(_spawn_x(), surface_y_at(_spawn_x()) - 400.0)
 	var x := 0.0

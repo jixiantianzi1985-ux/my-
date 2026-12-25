@@ -8,6 +8,14 @@ extends Camera2D
 var _shake_left := 0.0  # 当前剩余抖动强度（像素）
 
 
+func _ready() -> void:
+	# 地图已把玩家放到出生点。第一帧先对齐，避免过场接入时闪过地图左端。
+	var follow := get_node_or_null("../PhantomCamera2D") as PhantomCamera2D
+	if follow and not follow.tween_on_load and follow.follow_target:
+		global_position = follow.follow_target.global_position + follow.follow_offset
+		force_update_scroll()
+
+
 ## 触发/叠加震屏：取较大值，可重复调用
 func shake(strength: float) -> void:
 	_shake_left = clampf(maxf(_shake_left, strength), 0.0, shake_max)

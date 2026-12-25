@@ -81,11 +81,20 @@ scale = Vector2(1.28, 1.28)
 texture = SubResource("Atlas_Shelter")
 offset = Vector2(0, -431)
 
+[node name="Porch" type="Marker2D" parent="Shelter" groups=["porch_light"]]
+position = Vector2(84, -244)
+
 [node name="Workshop" type="Sprite2D" parent="."]
 position = Vector2(4340, -92)
 scale = Vector2(1.35, 1.35)
 texture = SubResource("Atlas_Workshop")
 offset = Vector2(0, -428.5)
+
+[node name="Porch" type="Marker2D" parent="Workshop" groups=["porch_light"]]
+position = Vector2(215, -230)
+
+[node name="Window" type="Marker2D" parent="Workshop" groups=["lit_window"]]
+position = Vector2(136, -497)
 
 [node name="Hotel" type="Sprite2D" parent="."]
 position = Vector2(-4330, -92)
@@ -148,11 +157,17 @@ scale = Vector2(0.6, 0.6)
 texture = SubResource("Atlas_Lamp")
 offset = Vector2(0, -488)
 
+[node name="Bulb" type="Marker2D" parent="Lamp" groups=["street_light"]]
+position = Vector2(9, -811)
+
 [node name="Lamp2" type="Sprite2D" parent="."]
 position = Vector2(-3720, -92)
 scale = Vector2(0.6, 0.6)
 texture = SubResource("Atlas_Lamp")
 offset = Vector2(0, -488)
+
+[node name="Bulb" type="Marker2D" parent="Lamp2" groups=["street_light"]]
+position = Vector2(9, -811)
 
 [node name="Sign" type="Sprite2D" parent="."]
 position = Vector2(1434, -92)
@@ -185,11 +200,17 @@ texture = SubResource("Atlas_ArchLamp")
 offset = Vector2(0, -486.5)
 flip_h = true
 
+[node name="Bulb" type="Marker2D" parent="ArchLamp" groups=["street_light"]]
+position = Vector2(-82, -736)
+
 [node name="ArchLamp2" type="Sprite2D" parent="."]
 position = Vector2(-4890, -92)
 scale = Vector2(0.54, 0.54)
 texture = SubResource("Atlas_ArchLamp")
 offset = Vector2(0, -486.5)
+
+[node name="Bulb" type="Marker2D" parent="ArchLamp2" groups=["street_light"]]
+position = Vector2(82, -736)
 
 [node name="Barrels" type="Sprite2D" parent="."]
 position = Vector2(-1340, -92)

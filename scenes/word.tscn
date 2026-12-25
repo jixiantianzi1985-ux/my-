@@ -14,6 +14,7 @@
 [ext_resource type="PackedScene" path="res://scenes/start_street.tscn" id="14_street"]
 [ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/case.tres" id="15_case"]
 [ext_resource type="Texture2D" path="res://图片文件/场景/废城街区/medkit.tres" id="16_medkit"]
+[ext_resource type="Script" path="res://scripts/street_lighting.gd" id="17_lighting"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_shang"]
 texture = ExtResource("7_shang")
@@ -224,6 +225,14 @@ melee_lunge_3 = 100.0
 gun_fire_end_mix = 0.2
 qianghuo_lifetime = 1.0
 
+[node name="LanternAnchor" type="Marker2D" parent="Player"]
+position = Vector2(0, -130)
+
+[node name="StreetLighting" type="CanvasModulate" parent="." node_paths=PackedStringArray("lantern_anchor", "street")]
+script = ExtResource("17_lighting")
+lantern_anchor = NodePath("../Player/LanternAnchor")
+street = NodePath("../StartStreet")
+
 [node name="Camera2D" type="Camera2D" parent="." unique_id=370231582]
 physics_interpolation_mode = 1
 top_level = true
@@ -247,6 +256,7 @@ script = ExtResource("3_pcam")
 follow_mode = 2
 follow_target = NodePath("../Player")
 zoom = Vector2(0.75, 0.75)
+tween_on_load = false
 tween_resource = SubResource("Resource_1ys2y")
 follow_offset = Vector2(0, -500)
 follow_damping_value = Vector2(0.12, 0.12)
