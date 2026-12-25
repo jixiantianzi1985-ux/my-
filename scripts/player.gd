@@ -262,6 +262,7 @@ var state: State = State.NORMAL
 var face := 1                  # 朝向：1=右 -1=左
 @onready var _entry := get_node_or_null("../BuildingEntry")
 var _using_door := false
+var _stair_down_held := false
 var roll_dir := 1              # 翻滚方向（进入翻滚时锁定）
 var air_time := 0.0            # 滞空时间（决定落地用哪个动画）
 var _runfast_no_dir := 0.0     # 奔跑中方向键全松开的累计时长（超过宽限才退出奔跑）
@@ -337,6 +338,8 @@ func _register_input_actions() -> void:
 	_add_key_action("fish", KEY_F)    # 钓鱼=F（自动切鱼竿/收竿）
 	_add_move_action("move_left", [KEY_A, KEY_LEFT])
 	_add_move_action("move_right", [KEY_D, KEY_RIGHT])
+	_add_move_action("stairs_up", [KEY_W, KEY_UP])
+	_add_move_action("stairs_down", [KEY_S, KEY_DOWN])
 
 
 func _add_mouse_action(action: String, button: MouseButton) -> void:
@@ -398,6 +401,21 @@ func _physics_process(delta: float) -> void:
 		_using_door = false
 	var click := Input.is_action_just_pressed("fire")
 	var fish := Input.is_action_just_pressed("fish")
+	if not Input.is_action_pressed("crouch"):
+		_stair_down_held = false
+	# 楼梯沿台阶连线移动，穿过楼板期间由导航接管位置，不触发掉落或二次起跳。
+	if _entry and _entry.indoors and state in [State.NORMAL, State.RUNFAST] and not _dragging:
+		var stair_dir: int = _entry.move_on_stairs(delta)
+		if stair_dir != 0:
+			if state == State.RUNFAST:
+				_enter_normal()
+			_stair_down_held = Input.is_action_pressed("crouch")
+			velocity = Vector2.ZERO
+			face = stair_dir
+			sprite.scale.x = -face
+			sprite.disable_aim()
+			_normal_move(float(face))
+			return
 	if _entry and state == State.NORMAL and is_on_floor() and not _dragging:
 		if _entry.interact(fish, click, Input.is_action_just_pressed("ui_cancel")):
 			_using_door = click or _using_door
@@ -574,7 +592,7 @@ func _state_normal(dir: float) -> void:
 		if plat != null:
 			_drop_through(plat)
 			return
-	if Input.is_action_pressed("crouch") and is_on_floor():
+	if not _stair_down_held and Input.is_action_pressed("crouch") and is_on_floor():
 		_enter_crouch()
 	elif Input.is_action_just_pressed("ui_accept") and is_on_floor():
 		_enter_jumpup()

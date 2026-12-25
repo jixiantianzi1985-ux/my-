@@ -1,8 +1,13 @@
 extends Node2D
 ## 复用当前玩家与武器。室外留在原位，室内独立取景，门口切回时不跨越整张地图。
 const Room := preload("res://scripts/street_room.gd")
+const MultiFloor := preload("res://scripts/multifloor_room.gd")
+const HOSPITAL := preload("res://scenes/hospital.tscn")
 const Blocks := preload("res://scripts/city_blocks.gd")
 const REACH := 284.0
+
+## 室内预览场景专用。开局自动从医院正门进入，主场景保持关闭。
+@export var preview_hospital := false
 
 @onready var blocks: Blocks = $"../CityBlocks"
 @onready var player := $"../Player"
@@ -47,6 +52,17 @@ func _ready() -> void:
 		_ui.add_child(label)
 		label.hide()
 	$"../MapGenerator".road_built.connect(_on_road_built)
+	if preview_hospital:
+		_preview.call_deferred()
+
+
+func _preview() -> void:
+	for door in blocks.doors:
+		if door.kind == "医院":
+			player.global_position = door.threshold() + Vector2(0, 90)
+			follow.teleport_position()
+			_enter(door)
+			return
 
 
 func _on_road_built(_width: float, _spawn: float, _height: Callable) -> void:
@@ -72,7 +88,14 @@ func _at_loot() -> bool:
 
 
 func _at_exit() -> bool:
-	return absf(player.global_position.x - _room.to_global(Room.EXIT).x) < REACH
+	var offset: Vector2 = _room.to_local(player.global_position) - _room.exit_point
+	return absf(offset.x) < REACH and absf(offset.y) < 160.0
+
+
+func move_on_stairs(delta: float) -> int:
+	if _room is MultiFloor:
+		return _room.step_stairs(delta)
+	return 0
 
 
 func _process(_delta: float) -> void:
@@ -81,6 +104,18 @@ func _process(_delta: float) -> void:
 	var home := _near_home()
 	var slot: int = shelter.preview(home)
 	if indoors:
+		if _room is MultiFloor:
+			_status(_current.kind + "    " + _room.location_text() + "    Tab " +
+					("返回近景" if _room.overview else "全楼") + "    Esc 返回街道")
+			if _room.overview or _room.climbing or not player.is_on_floor():
+				return
+			if _at_exit():
+				_hint("F   返回街道", _room.to_global(_room.exit_point) - Vector2(0, 350))
+			else:
+				var hint: String = _room.stair_hint()
+				if hint:
+					_hint(hint, player.global_position - Vector2(0, 340))
+			return
 		var detail := "    Esc  返回街道"
 		if is_instance_valid(_room.loot) and _room.loot.visible:
 			detail = "    右侧有太阳能板" + detail
@@ -89,7 +124,7 @@ func _process(_delta: float) -> void:
 		_status(_current.kind + detail)
 		if player.is_on_floor():
 			if _at_exit():
-				_hint("F   返回街道", _room.to_global(Room.EXIT) - Vector2(0, 350))
+				_hint("F   返回街道", _room.to_global(_room.exit_point) - Vector2(0, 350))
 			elif _at_loot():
 				_hint("F   拾取太阳能板", _room.loot.global_position - Vector2(0, 208))
 		return
@@ -138,7 +173,7 @@ func interact(use: bool, click: bool, cancel: bool) -> bool:
 	if not use and not click and not cancel:
 		return false
 	if indoors:
-		if cancel or (_at_exit() and (use or (click and _over_door(_room.to_global(Room.EXIT))))):
+		if cancel or (_at_exit() and (use or (click and _over_door(_room.to_global(_room.exit_point))))):
 			_leave()
 			return true
 		if _at_loot() and (use or (click and _over_door(_room.loot.global_position))):
@@ -168,14 +203,14 @@ func _enter(door: Blocks.Entrance) -> void:
 		enemy.process_mode = PROCESS_MODE_DISABLED
 	parallax.hide()
 	lighting.set_indoors(true)
-	_room = Room.new()
+	_room = HOSPITAL.instantiate() if door.kind == "医院" else Room.new()
 	_room.position = Vector2(0, -8192)
 	add_child(_room)
 	var panel: Texture2D
-	if door.kind != "避难所" and shelter.is_visible_in_tree():
+	if door.kind != "避难所" and not _room is MultiFloor and shelter.is_visible_in_tree():
 		panel = shelter.salvage_for(door.layout_seed)
 	_room.build(door.kind, door.layout_seed, panel)
-	_move(_room.to_global(Vector2(320, 0)))
+	_move(_room.to_global(_room.spawn_point))
 
 
 func _leave(restore_position := true) -> void:

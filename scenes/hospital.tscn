@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/multifloor_room.gd" id="1_floorplan"]
+
+[node name="Hospital" type="Node2D"]
+script = ExtResource("1_floorplan")
+room_width = 2048
+floor_height = 1024
+stair_width = 1536
+storeys = 4
+rooms_per_floor = 4

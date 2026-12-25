@@ -25,6 +25,8 @@ const LAYOUTS := {
 	"旅馆": ["沙发", "书架"], "工坊": ["工具箱", "储物柜"],
 	"工厂": ["储物柜", "货箱", "工具箱"], "医院": ["药柜", "病床"]
 }
+var spawn_point := Vector2(320, 0)
+var exit_point := EXIT
 var camera: Camera2D
 var loot: Sprite2D
 var _shadow := GradientTexture2D.new()
